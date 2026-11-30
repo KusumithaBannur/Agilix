@@ -1,0 +1,77 @@
+name: CI
+
+# Run on every pull request into main, and again after something is merged into main.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# The workflow only needs to read the code.
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend type-check and tests
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    # A throwaway PostgreSQL that exists only while this job runs.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sprintplanner_test
+        ports:
+          - 5432:5432
+        # Wait until the database accepts connections before the steps start.
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Used by psql to set up the database (as the postgres admin user).
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      # Used by the app and the tests (as the limited sprintplanner user).
+      # These passwords only exist inside the throwaway CI database, so they are not secrets.
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_NAME: sprintplanner_test
+      DB_USER: sprintplanner
+      DB_PASSWORD: ci_only_password
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Create the tables and the app user
+        run: |
+          psql -v ON_ERROR_STOP=1 -d sprintplanner_test -f ../database/schema.sql
+          psql -v ON_ERROR_STOP=1 -d sprintplanner_test -c "CREATE ROLE sprintplanner LOGIN PASSWORD '$DB_PASSWORD'"
+          psql -v ON_ERROR_STOP=1 -d sprintplanner_test -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO sprintplanner"
+
+      - name: Run the tests
+        run: npm test
