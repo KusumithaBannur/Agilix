@@ -12,6 +12,7 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 - **Teams, skills and members**: each member has weekly hours and a set of skills.
 - **Task backlog**: title, description, priority (1–4), deadline, story points, required skill.
 - **Task dependencies with loop detection**: a depth-first search refuses any dependency that would create a cycle and returns the exact loop (for example `[2, 1, 3, 2]`). A row lock makes this safe when two requests arrive at the same time.
+- **Sprints**: each team plans sprints with start and end dates; overlapping sprints in the same team are refused.
 - **Input validation** with clear error messages, parameterised SQL, and transactions so that a request is saved completely or not at all.
 - **Automated tests** (Vitest + Supertest, written as given / when / then) running in GitHub Actions on every pull request.
 
@@ -45,7 +46,7 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │   │   ├── db.ts                 # PostgreSQL connection pool
 │   │   ├── graph.ts              # Dependency loop detection (depth-first search)
 │   │   ├── validation.ts         # Shared input validation helpers
-│   │   └── routes/               # teams, skills, members, tasks
+│   │   └── routes/               # teams, skills, members, tasks, sprints
 │   └── tests/                    # API and unit tests
 └── database/
     └── schema.sql                # Tables and constraints
@@ -107,6 +108,8 @@ All request and response bodies are JSON.
 | GET | `/api/teams/:teamId/tasks` | List tasks by priority |
 | POST | `/api/teams/:teamId/tasks/:taskId/dependencies` | Add a dependency (`dependsOnTaskId`); refused with 409 if it would create a loop |
 | DELETE | `/api/teams/:teamId/tasks/:taskId/dependencies/:dependsOnTaskId` | Remove a dependency |
+| POST | `/api/teams/:teamId/sprints` | Create a sprint (`name`, `startDate`, `endDate`); refused with 409 if it overlaps another sprint of the team |
+| GET | `/api/teams/:teamId/sprints` | List a team's sprints by start date |
 
 Example:
 
@@ -116,7 +119,7 @@ curl -X POST http://localhost:3000/api/teams \
   -d '{"name": "Alpha", "hoursPerPoint": 2}'
 ```
 
-Errors use these status codes: `400` invalid input, `404` not found, `409` conflict (duplicate name or dependency loop), `500` unexpected error.
+Errors use these status codes: `400` invalid input, `404` not found, `409` conflict (duplicate name, dependency loop or overlapping sprint), `500` unexpected error.
 
 ## Testing
 
@@ -145,7 +148,7 @@ In CI, GitHub Actions starts a temporary PostgreSQL, creates the tables and runs
 - [x] Tasks and dependency loop detection
 - [x] Automated API tests
 - [x] Continuous integration
-- [ ] Sprints API
+- [x] Sprints API
 - [ ] Sprint optimizer (Python, FastAPI, OR-Tools)
 - [ ] Save and explain sprint plans
 - [ ] React frontend

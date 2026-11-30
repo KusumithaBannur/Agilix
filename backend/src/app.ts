@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { pool } from "./db.js";
 import { membersRouter } from "./routes/members.js";
 import { skillsRouter } from "./routes/skills.js";
+import { sprintsRouter } from "./routes/sprints.js";
 import { tasksRouter } from "./routes/tasks.js";
 import { teamsRouter } from "./routes/teams.js";
 
@@ -22,6 +23,7 @@ app.get("/api/health", async (_req, res) => {
 app.use("/api/teams", teamsRouter);
 app.use("/api/teams/:teamId/members", membersRouter);
 app.use("/api/teams/:teamId/tasks", tasksRouter);
+app.use("/api/teams/:teamId/sprints", sprintsRouter);
 app.use("/api/skills", skillsRouter);
 
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
