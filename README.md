@@ -4,7 +4,7 @@
 
 An AI-assisted sprint planner for agile teams. A team records its members, their skills and weekly hours, and a backlog of tasks with priorities, deadlines and dependencies. Agilix turns that backlog into a sprint plan that respects capacity, skills and dependencies, and suggests story points with a machine learning model.
 
-> **Status: work in progress.** The backend API, database and automated tests are built. The optimizer, the React screens and the story point model are planned (see [Roadmap](#roadmap)).
+> **Status: work in progress.** The backend API, database, sprint optimizer and automated tests are built. Connecting the optimizer to the backend, the React screens and the story point model are planned (see [Roadmap](#roadmap)).
 
 ## Features
 
@@ -13,11 +13,12 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 - **Task backlog**: title, description, priority (1–4), deadline, story points, required skill.
 - **Task dependencies with loop detection**: a depth-first search refuses any dependency that would create a cycle and returns the exact loop (for example `[2, 1, 3, 2]`). A row lock makes this safe when two requests arrive at the same time.
 - **Sprints**: each team plans sprints with start and end dates; overlapping sprints in the same team are refused.
+- **Sprint optimizer** (Python, FastAPI, Google OR-Tools CP-SAT): chooses which tasks go into a sprint and who does each one, within every member's hours, required skills and task dependencies. It plans as many high-priority tasks as possible, uses deadlines to break ties, shares the work fairly, and explains every task it leaves out.
 - **Input validation** with clear error messages, parameterised SQL, and transactions so that a request is saved completely or not at all.
-- **Automated tests** (Vitest + Supertest, written as given / when / then) running in GitHub Actions on every pull request.
+- **Automated tests** written as given / when / then: Vitest + Supertest for the backend, pytest for the optimizer, all running in GitHub Actions on every pull request.
 
 ### Planned
-- Sprint planning with **Google OR-Tools** (CP-SAT) in a Python FastAPI service, explaining which tasks did not fit and why.
+- The backend calls the optimizer, saves the plan and shows why tasks did not fit.
 - **React** screens for the backlog, team and sprint plan.
 - **Story point suggestions** from models trained on real project data, compared against simple baselines.
 
@@ -28,9 +29,11 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 | Backend | Node.js 22, Express 5, TypeScript |
 | Database | PostgreSQL 18 |
 | Validation | Zod |
-| Testing | Vitest, Supertest |
+| Testing (backend) | Vitest, Supertest |
+| Optimizer | Python 3.14, FastAPI, Google OR-Tools (CP-SAT), Pydantic |
+| Testing (optimizer) | pytest |
 | CI | GitHub Actions |
-| Planned | Python, FastAPI, OR-Tools, React, XGBoost, Hugging Face |
+| Planned | React, XGBoost, Hugging Face |
 
 ## Project structure
 
@@ -48,8 +51,13 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │   │   ├── validation.ts         # Shared input validation helpers
 │   │   └── routes/               # teams, skills, members, tasks, sprints
 │   └── tests/                    # API and unit tests
-└── database/
-    └── schema.sql                # Tables and constraints
+├── database/
+│   └── schema.sql                # Tables and constraints
+└── optimizer/
+    ├── main.py                   # FastAPI app: POST /optimize, GET /health
+    ├── models.py                 # Request and response shapes (Pydantic)
+    ├── solver.py                 # The CP-SAT model and the reasons for unplanned tasks
+    └── tests/                    # pytest tests
 ```
 
 ## Getting started
@@ -57,6 +65,7 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 ### Prerequisites
 - Node.js 22
 - PostgreSQL 18
+- Python 3.14 (for the optimizer)
 
 ### 1. Create the database and the app user
 
@@ -90,6 +99,19 @@ npm run dev
 
 The API runs on `http://localhost:3000`. Check it with `GET /api/health`.
 
+### 4. Run the optimizer
+
+From the `optimizer` folder:
+
+```bash
+python -m venv .venv               # Windows with several Pythons: py -3.14 -m venv .venv
+.venv\Scripts\activate             # macOS / Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt
+uvicorn main:app --reload --port 8000
+```
+
+Interactive API docs open at `http://localhost:8000/docs`.
+
 ## API
 
 All request and response bodies are JSON.
@@ -121,6 +143,37 @@ curl -X POST http://localhost:3000/api/teams \
 
 Errors use these status codes: `400` invalid input, `404` not found, `409` conflict (duplicate name, dependency loop or overlapping sprint), `500` unexpected error.
 
+### Optimizer API
+
+`POST /optimize` takes the sprint, the members with the hours they have in this sprint, and the tasks. It returns who does what, and a reason for every task left out.
+
+```json
+{
+  "hoursPerPoint": 2,
+  "sprint": { "startDate": "2026-12-01", "endDate": "2026-12-14" },
+  "members": [{ "id": 1, "availableHours": 40, "skillIds": [1] }],
+  "tasks": [
+    { "id": 1, "priority": 1, "storyPoints": 5, "requiredSkillId": 1 },
+    { "id": 2, "priority": 2 }
+  ]
+}
+```
+
+```json
+{
+  "status": "optimal",
+  "assignments": [{ "taskId": 1, "memberId": 1, "hours": 10.0 }],
+  "unplanned": [
+    { "taskId": 2, "reason": "no_story_points", "message": "Has no story points yet, so its size is unknown. Estimate it first." }
+  ],
+  "memberLoad": [{ "memberId": 1, "plannedHours": 10.0, "availableHours": 40.0 }]
+}
+```
+
+Reasons a task can be left out: `no_story_points`, `no_member_with_skill`, `too_big` (bigger than anyone's free hours), `dependency_not_planned`, `not_enough_capacity`.
+
+How it decides: each task is a yes/no choice per member. The solver keeps every member within their hours, matches required skills, only plans a task when the tasks it depends on are planned too, and then picks the set of tasks that includes as many priority-1 tasks as possible, then priority 2, and so on, with deadlines inside the sprint breaking ties. Keeping that choice, it then shares the work so the busiest member is as lightly loaded as possible (relative to their own hours).
+
 ## Testing
 
 The tests use a separate database, so they never touch your real data. They refuse to run unless the database name ends in `_test`.
@@ -133,7 +186,13 @@ The tests use a separate database, so they never touch your real data. They refu
 npm test
 ```
 
-In CI, GitHub Actions starts a temporary PostgreSQL, creates the tables and runs the same tests on every pull request.
+Optimizer tests (from the `optimizer` folder, with the virtual environment active):
+
+```bash
+python -m pytest
+```
+
+In CI, GitHub Actions runs both on every pull request: it starts a temporary PostgreSQL for the backend tests, and installs Python for the optimizer tests.
 
 ## Development workflow
 
@@ -149,7 +208,8 @@ In CI, GitHub Actions starts a temporary PostgreSQL, creates the tables and runs
 - [x] Automated API tests
 - [x] Continuous integration
 - [x] Sprints API
-- [ ] Sprint optimizer (Python, FastAPI, OR-Tools)
+- [x] Sprint optimizer (Python, FastAPI, OR-Tools)
 - [ ] Save and explain sprint plans
 - [ ] React frontend
+- [ ] Member leave (reduces capacity)
 - [ ] Story point prediction (baselines, TF-IDF + XGBoost, DistilBERT)
