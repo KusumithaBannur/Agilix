@@ -75,3 +75,29 @@ jobs:
 
       - name: Run the tests
         run: npm test
+
+  optimizer:
+    name: Optimizer tests
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: optimizer
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          # Quoted on purpose: unquoted, YAML would read 3.10 as the number 3.1.
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: optimizer/requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run the tests
+        run: python -m pytest

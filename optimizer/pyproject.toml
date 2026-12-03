@@ -1,0 +1,4 @@
+[tool.pytest.ini_options]
+# Let the tests import main, models and solver from this folder.
+pythonpath = ["."]
+testpaths = ["tests"]
