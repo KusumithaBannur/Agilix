@@ -4,7 +4,7 @@
 
 An AI-assisted sprint planner for agile teams. A team records its members, their skills and weekly hours, and a backlog of tasks with priorities, deadlines and dependencies. Agilix turns that backlog into a sprint plan that respects capacity, skills and dependencies, and suggests story points with a machine learning model.
 
-> **Status: work in progress.** The backend API, database, sprint optimizer and automated tests are built. Connecting the optimizer to the backend, the React screens and the story point model are planned (see [Roadmap](#roadmap)).
+> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans and automated tests are built. The React screens and the story point model are planned (see [Roadmap](#roadmap)).
 
 ## Features
 
@@ -14,11 +14,11 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 - **Task dependencies with loop detection**: a depth-first search refuses any dependency that would create a cycle and returns the exact loop (for example `[2, 1, 3, 2]`). A row lock makes this safe when two requests arrive at the same time.
 - **Sprints**: each team plans sprints with start and end dates; overlapping sprints in the same team are refused.
 - **Sprint optimizer** (Python, FastAPI, Google OR-Tools CP-SAT): chooses which tasks go into a sprint and who does each one, within every member's hours, required skills and task dependencies. It plans as many high-priority tasks as possible, uses deadlines to break ties, shares the work fairly, and explains every task it leaves out.
+- **Sprint plans**: the backend works out each member's hours for the sprint (weekly hours spread over Monday to Friday), sends the backlog to the optimizer, and saves the plan in one transaction. Tasks planned in an earlier sprint count as done, and tasks planned in another sprint are left alone. If the optimizer is down, the earlier plan is kept and the API answers `503`.
 - **Input validation** with clear error messages, parameterised SQL, and transactions so that a request is saved completely or not at all.
 - **Automated tests** written as given / when / then: Vitest + Supertest for the backend, pytest for the optimizer, all running in GitHub Actions on every pull request.
 
 ### Planned
-- The backend calls the optimizer, saves the plan and shows why tasks did not fit.
 - **React** screens for the backlog, team and sprint plan.
 - **Story point suggestions** from models trained on real project data, compared against simple baselines.
 
@@ -48,8 +48,10 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │   │   ├── index.ts              # Starts the server
 │   │   ├── db.ts                 # PostgreSQL connection pool
 │   │   ├── graph.ts              # Dependency loop detection (depth-first search)
+│   │   ├── capacity.ts           # Working days and each member's hours in a sprint
+│   │   ├── optimizer.ts          # Calls the optimizer and checks its answer
 │   │   ├── validation.ts         # Shared input validation helpers
-│   │   └── routes/               # teams, skills, members, tasks, sprints
+│   │   └── routes/               # teams, skills, members, tasks, sprints, plans
 │   └── tests/                    # API and unit tests
 ├── database/
 │   └── schema.sql                # Tables and constraints
@@ -88,7 +90,7 @@ cd backend
 cp .env.example .env      # on Windows PowerShell: Copy-Item .env.example .env
 ```
 
-Edit `.env` and set `DB_PASSWORD` to the password you chose. `.env` is ignored by Git and must never be committed.
+Edit `.env` and set `DB_PASSWORD` to the password you chose. `OPTIMIZER_URL` is where the optimizer runs (step 4). `.env` is ignored by Git and must never be committed.
 
 ### 3. Install and run
 
@@ -110,7 +112,7 @@ pip install -r requirements-dev.txt
 uvicorn main:app --reload --port 8000
 ```
 
-Interactive API docs open at `http://localhost:8000/docs`.
+Interactive API docs open at `http://localhost:8000/docs`. Keep it running while you plan sprints through the backend.
 
 ## API
 
@@ -132,6 +134,8 @@ All request and response bodies are JSON.
 | DELETE | `/api/teams/:teamId/tasks/:taskId/dependencies/:dependsOnTaskId` | Remove a dependency |
 | POST | `/api/teams/:teamId/sprints` | Create a sprint (`name`, `startDate`, `endDate`); refused with 409 if it overlaps another sprint of the team |
 | GET | `/api/teams/:teamId/sprints` | List a team's sprints by start date |
+| POST | `/api/teams/:teamId/sprints/:sprintId/plan` | Plan the sprint with the optimizer and save it (replaces an earlier plan of this sprint); returns the assignments, each member's load and the reason for every task left out |
+| GET | `/api/teams/:teamId/sprints/:sprintId/plan` | The saved plan of a sprint and each member's load |
 
 Example:
 
@@ -141,7 +145,7 @@ curl -X POST http://localhost:3000/api/teams \
   -d '{"name": "Alpha", "hoursPerPoint": 2}'
 ```
 
-Errors use these status codes: `400` invalid input, `404` not found, `409` conflict (duplicate name, dependency loop or overlapping sprint), `500` unexpected error.
+Errors use these status codes: `400` invalid input, `404` not found, `409` conflict (duplicate name, dependency loop, overlapping sprint, or a backlog that changed while planning), `500` unexpected error, `502` the optimizer failed, `503` the optimizer is not reachable.
 
 ### Optimizer API
 
@@ -186,6 +190,8 @@ The tests use a separate database, so they never touch your real data. They refu
 npm test
 ```
 
+The backend tests do not need Python: they start a small fake optimizer inside the test run.
+
 Optimizer tests (from the `optimizer` folder, with the virtual environment active):
 
 ```bash
@@ -209,7 +215,7 @@ In CI, GitHub Actions runs both on every pull request: it starts a temporary Pos
 - [x] Continuous integration
 - [x] Sprints API
 - [x] Sprint optimizer (Python, FastAPI, OR-Tools)
-- [ ] Save and explain sprint plans
+- [x] Save and explain sprint plans
 - [ ] React frontend
 - [ ] Member leave (reduces capacity)
 - [ ] Story point prediction (baselines, TF-IDF + XGBoost, DistilBERT)

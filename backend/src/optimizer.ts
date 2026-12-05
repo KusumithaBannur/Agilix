@@ -1,0 +1,68 @@
+import { z } from "zod";
+
+// What the Python optimizer expects (see optimizer/models.py).
+export type OptimizerRequest = {
+  hoursPerPoint: number;
+  sprint: { startDate: string; endDate: string };
+  members: { id: number; availableHours: number; skillIds: number[] }[];
+  tasks: {
+    id: number;
+    priority: number;
+    storyPoints: number | null;
+    deadline: string | null;
+    requiredSkillId: number | null;
+    dependsOn: number[];
+  }[];
+  alreadyPlannedTaskIds: number[];
+};
+
+// The parts of the optimizer's answer the backend uses. The answer comes from another
+// program, so it is checked like any other outside input before it is trusted.
+const optimizerResponseSchema = z.object({
+  status: z.enum(["optimal", "feasible"]),
+  assignments: z.array(z.object({ taskId: z.number().int(), memberId: z.number().int() })),
+  unplanned: z.array(
+    z.object({ taskId: z.number().int(), reason: z.string(), message: z.string() }),
+  ),
+});
+
+export type OptimizerResponse = z.infer<typeof optimizerResponseSchema>;
+
+/** The optimizer could not be reached at all (not running, wrong address, too slow). */
+export class OptimizerUnavailableError extends Error {}
+
+/** The optimizer answered, but with an error or with something we cannot use. */
+export class OptimizerFailedError extends Error {}
+
+// The solver itself stops after 10 seconds; this leaves room for the network and start-up.
+const TIMEOUT_MS = 30_000;
+
+export async function callOptimizer(request: OptimizerRequest): Promise<OptimizerResponse> {
+  // Read on every call (not once at start-up), so tests can point it at a fake optimizer.
+  const baseUrl = process.env.OPTIMIZER_URL ?? "http://localhost:8000";
+
+  let res: globalThis.Response;
+  try {
+    res = await fetch(`${baseUrl}/optimize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw new OptimizerUnavailableError(`Could not reach the optimizer at ${baseUrl}`, {
+      cause: error,
+    });
+  }
+
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new OptimizerFailedError(`Optimizer answered ${res.status}: ${detail.slice(0, 500)}`);
+  }
+
+  const parsed = optimizerResponseSchema.safeParse(await res.json().catch(() => null));
+  if (!parsed.success) {
+    throw new OptimizerFailedError("Optimizer returned an answer in an unexpected shape");
+  }
+  return parsed.data;
+}
