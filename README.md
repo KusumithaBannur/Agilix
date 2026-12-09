@@ -4,7 +4,7 @@
 
 An AI-assisted sprint planner for agile teams. A team records its members, their skills and weekly hours, and a backlog of tasks with priorities, deadlines and dependencies. Agilix turns that backlog into a sprint plan that respects capacity, skills and dependencies, and suggests story points with a machine learning model.
 
-> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans and automated tests are built. The React screens and the story point model are planned (see [Roadmap](#roadmap)).
+> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, the sprint plan screen and automated tests are built. The team and backlog screens and the story point model are planned (see [Roadmap](#roadmap)).
 
 ## Features
 
@@ -15,11 +15,12 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 - **Sprints**: each team plans sprints with start and end dates; overlapping sprints in the same team are refused.
 - **Sprint optimizer** (Python, FastAPI, Google OR-Tools CP-SAT): chooses which tasks go into a sprint and who does each one, within every member's hours, required skills and task dependencies. It plans as many high-priority tasks as possible, uses deadlines to break ties, shares the work fairly, and explains every task it leaves out.
 - **Sprint plans**: the backend works out each member's hours for the sprint (weekly hours spread over Monday to Friday), sends the backlog to the optimizer, and saves the plan in one transaction. Tasks planned in an earlier sprint count as done, and tasks planned in another sprint are left alone. If the optimizer is down, the earlier plan is kept and the API answers `503`.
+- **Sprint plan screen** (React, TypeScript): choose a team, create a sprint, plan it with one click, and see each member's tasks and load, and why each remaining task was left out.
 - **Input validation** with clear error messages, parameterised SQL, and transactions so that a request is saved completely or not at all.
-- **Automated tests** written as given / when / then: Vitest + Supertest for the backend, pytest for the optimizer, all running in GitHub Actions on every pull request.
+- **Automated tests**: Vitest + Supertest for the backend, Vitest + Testing Library for the frontend, pytest for the optimizer, all running in GitHub Actions on every pull request.
 
 ### Planned
-- **React** screens for the backlog, team and sprint plan.
+- **Team and backlog screens** in React.
 - **Story point suggestions** from models trained on real project data, compared against simple baselines.
 
 ## Tech stack
@@ -32,8 +33,10 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 | Testing (backend) | Vitest, Supertest |
 | Optimizer | Python 3.14, FastAPI, Google OR-Tools (CP-SAT), Pydantic |
 | Testing (optimizer) | pytest |
+| Frontend | React 19, TypeScript, Vite |
+| Testing (frontend) | Vitest, Testing Library |
 | CI | GitHub Actions |
-| Planned | React, XGBoost, Hugging Face |
+| Planned | XGBoost, Hugging Face |
 
 ## Project structure
 
@@ -55,6 +58,14 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │   └── tests/                    # API and unit tests
 ├── database/
 │   └── schema.sql                # Tables and constraints
+├── frontend/
+│   ├── vite.config.ts            # Dev server (forwards /api to the backend) and test settings
+│   └── src/
+│       ├── App.tsx               # Page frame and team picker
+│       ├── api.ts                # Types and every call to the backend
+│       ├── useLoad.ts            # Hook for loading data
+│       ├── components/           # Sprint list, new sprint form, sprint plan
+│       └── test/                 # Test setup and the fake backend
 └── optimizer/
     ├── main.py                   # FastAPI app: POST /optimize, GET /health
     ├── models.py                 # Request and response shapes (Pydantic)
@@ -113,6 +124,17 @@ uvicorn main:app --reload --port 8000
 ```
 
 Interactive API docs open at `http://localhost:8000/docs`. Keep it running while you plan sprints through the backend.
+
+### 5. Run the frontend
+
+From the `frontend` folder, with the backend and the optimizer running:
+
+```bash
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`. Teams, members and tasks are created through the API for now.
 
 ## API
 
@@ -198,7 +220,13 @@ Optimizer tests (from the `optimizer` folder, with the virtual environment activ
 python -m pytest
 ```
 
-In CI, GitHub Actions runs both on every pull request: it starts a temporary PostgreSQL for the backend tests, and installs Python for the optimizer tests.
+Frontend tests (from the `frontend` folder). They use a fake backend, so nothing else needs to be running:
+
+```bash
+npm test
+```
+
+In CI, GitHub Actions runs all three on every pull request: it starts a temporary PostgreSQL for the backend tests, installs Python for the optimizer tests, and also lints and builds the frontend.
 
 ## Development workflow
 
@@ -216,6 +244,7 @@ In CI, GitHub Actions runs both on every pull request: it starts a temporary Pos
 - [x] Sprints API
 - [x] Sprint optimizer (Python, FastAPI, OR-Tools)
 - [x] Save and explain sprint plans
-- [ ] React frontend
+- [x] Sprint plan screen (React)
+- [ ] Team and backlog screens (React)
 - [ ] Member leave (reduces capacity)
 - [ ] Story point prediction (baselines, TF-IDF + XGBoost, DistilBERT)
