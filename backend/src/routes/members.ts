@@ -1,6 +1,7 @@
 import { type Request, Router } from "express";
 import { z } from "zod";
-import { isDatabaseError, pool, teamExists } from "../db.js";
+import { isDatabaseError, ownsSkills, pool, teamExists } from "../db.js";
+import { userIdOf } from "../guards.js";
 import { idSchema, sendValidationError } from "../validation.js";
 
 export const membersRouter = Router({ mergeParams: true });
@@ -75,6 +76,12 @@ membersRouter.post("/", async (req: Request<TeamParams>, res) => {
 
   const { name, weeklyHours } = result.data;
   const skillIds = [...new Set(result.data.skillIds)];
+  
+  // Skills belong to a user: another user's skill counts as one that does not exist.
+  if (!(await ownsSkills(userIdOf(req), skillIds))) {
+    res.status(400).json({ error: "One or more skill ids do not exist" });
+    return;
+  }
 
   const client = await pool.connect();
   try {

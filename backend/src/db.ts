@@ -28,3 +28,14 @@ export async function teamExists(teamId: number): Promise<boolean> {
   const { rowCount } = await pool.query("SELECT 1 FROM teams WHERE id = $1", [teamId]);
   return rowCount === 1;
 }
+
+
+/** True if every skill id exists and belongs to this user. */
+export async function ownsSkills(userId: number, skillIds: number[]): Promise<boolean> {
+  const unique = [...new Set(skillIds)];
+  const { rowCount } = await pool.query(
+    "SELECT 1 FROM skills WHERE owner_id = $1 AND id = ANY($2::int[])",
+    [userId, unique],
+  );
+  return rowCount === unique.length;
+}

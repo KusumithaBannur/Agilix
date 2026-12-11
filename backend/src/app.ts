@@ -1,5 +1,8 @@
+import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { pool } from "./db.js";
+import { requireAuth, requireTeamOwner } from "./guards.js";
+import { authRouter } from "./routes/auth.js";
 import { membersRouter } from "./routes/members.js";
 import { plansRouter } from "./routes/plans.js";
 import { skillsRouter } from "./routes/skills.js";
@@ -7,10 +10,10 @@ import { sprintsRouter } from "./routes/sprints.js";
 import { tasksRouter } from "./routes/tasks.js";
 import { teamsRouter } from "./routes/teams.js";
 
-
 export const app = express();
 
 app.use(express.json());
+app.use(cookieParser()); // fills req.cookies, where the session token is
 
 app.get("/api/health", async (_req, res) => {
   try {
@@ -21,6 +24,14 @@ app.get("/api/health", async (_req, res) => {
     res.status(503).json({ status: "error", database: "unreachable" });
   }
 });
+
+// Open to everyone: register, log in, log out (and /me, which checks the session itself).
+app.use("/api/auth", authRouter);
+
+// Order matters: everything below this line needs a logged-in user...
+app.use("/api", requireAuth);
+// ...and every /api/teams/:teamId/... route also needs the team to belong to that user.
+app.use("/api/teams/:teamId", requireTeamOwner);
 
 app.use("/api/teams", teamsRouter);
 app.use("/api/teams/:teamId/members", membersRouter);

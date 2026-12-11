@@ -4,18 +4,19 @@
 
 An AI-assisted sprint planner for agile teams. A team records its members, their skills and weekly hours, and a backlog of tasks with priorities, deadlines and dependencies. Agilix turns that backlog into a sprint plan that respects capacity, skills and dependencies, and suggests story points with a machine learning model.
 
-> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, the sprint plan screen and automated tests are built. The team and backlog screens and the story point model are planned (see [Roadmap](#roadmap)).
+> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan screen and automated tests are built. The team and backlog screens and the story point model are planned (see [Roadmap](#roadmap)).
 
 ## Features
 
 ### Built
+- **Accounts and login**: register and log in with an email and password. Passwords are stored only as salted scrypt hashes. A signed JWT in an httpOnly, SameSite=Strict cookie keeps you logged in for 24 hours. Every team and skill belongs to one user: other users' teams answer `404`, exactly like teams that do not exist.
 - **Teams, skills and members**: each member has weekly hours and a set of skills.
 - **Task backlog**: title, description, priority (1–4), deadline, story points, required skill.
 - **Task dependencies with loop detection**: a depth-first search refuses any dependency that would create a cycle and returns the exact loop (for example `[2, 1, 3, 2]`). A row lock makes this safe when two requests arrive at the same time.
 - **Sprints**: each team plans sprints with start and end dates; overlapping sprints in the same team are refused.
 - **Sprint optimizer** (Python, FastAPI, Google OR-Tools CP-SAT): chooses which tasks go into a sprint and who does each one, within every member's hours, required skills and task dependencies. It plans as many high-priority tasks as possible, uses deadlines to break ties, shares the work fairly, and explains every task it leaves out.
 - **Sprint plans**: the backend works out each member's hours for the sprint (weekly hours spread over Monday to Friday), sends the backlog to the optimizer, and saves the plan in one transaction. Tasks planned in an earlier sprint count as done, and tasks planned in another sprint are left alone. If the optimizer is down, the earlier plan is kept and the API answers `503`.
-- **Sprint plan screen** (React, TypeScript): choose a team, create a sprint, plan it with one click, and see each member's tasks and load, and why each remaining task was left out.
+- **Sprint plan screen** (React, TypeScript): log in or create an account, choose a team, create a sprint, plan it with one click, and see each member's tasks and load, and why each remaining task was left out.
 - **Input validation** with clear error messages, parameterised SQL, and transactions so that a request is saved completely or not at all.
 - **Automated tests**: Vitest + Supertest for the backend, Vitest + Testing Library for the frontend, pytest for the optimizer, all running in GitHub Actions on every pull request.
 
@@ -30,6 +31,7 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 | Backend | Node.js 22, Express 5, TypeScript |
 | Database | PostgreSQL 18 |
 | Validation | Zod |
+| Authentication | scrypt (Node.js crypto), JWT (jose), httpOnly cookies |
 | Testing (backend) | Vitest, Supertest |
 | Optimizer | Python 3.14, FastAPI, Google OR-Tools (CP-SAT), Pydantic |
 | Testing (optimizer) | pytest |
@@ -49,22 +51,25 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │   ├── src/
 │   │   ├── app.ts                # Express app: routes and error handling
 │   │   ├── index.ts              # Starts the server
+│   │   ├── auth.ts               # Password hashing, session tokens (JWT) and the cookie
+│   │   ├── guards.ts             # Middleware: must be logged in, must own the team
 │   │   ├── db.ts                 # PostgreSQL connection pool
 │   │   ├── graph.ts              # Dependency loop detection (depth-first search)
 │   │   ├── capacity.ts           # Working days and each member's hours in a sprint
 │   │   ├── optimizer.ts          # Calls the optimizer and checks its answer
 │   │   ├── validation.ts         # Shared input validation helpers
-│   │   └── routes/               # teams, skills, members, tasks, sprints, plans
+│   │   └── routes/               # auth, teams, skills, members, tasks, sprints, plans
 │   └── tests/                    # API and unit tests
 ├── database/
-│   └── schema.sql                # Tables and constraints
+│   ├── schema.sql                # Tables and constraints (for a new database)
+│   └── migrations/               # Changes for a database created before them
 ├── frontend/
 │   ├── vite.config.ts            # Dev server (forwards /api to the backend) and test settings
 │   └── src/
-│       ├── App.tsx               # Page frame and team picker
+│       ├── App.tsx               # Shows the login page or the workspace
 │       ├── api.ts                # Types and every call to the backend
 │       ├── useLoad.ts            # Hook for loading data
-│       ├── components/           # Sprint list, new sprint form, sprint plan
+│       ├── components/           # Login page, team picker, sprint list, new sprint form, sprint plan
 │       └── test/                 # Test setup and the fake backend
 └── optimizer/
     ├── main.py                   # FastAPI app: POST /optimize, GET /health
@@ -94,6 +99,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO sprintpla
 
 The app connects as `sprintplanner`, which can read and write data but cannot change or drop tables.
 
+**Database created before login was added?** Run the migrations instead of starting again. They keep your data:
+
+1. As `postgres`: `\i 'path/to/Agilix/database/migrations/001_add_users.sql'`
+2. Start the app and register your account (step 5).
+3. As `postgres`: `\i 'path/to/Agilix/database/migrations/002_claim_existing_data.sql'`. Your existing teams and skills now belong to that account.
+
 ### 2. Configure the backend
 
 ```bash
@@ -101,7 +112,13 @@ cd backend
 cp .env.example .env      # on Windows PowerShell: Copy-Item .env.example .env
 ```
 
-Edit `.env` and set `DB_PASSWORD` to the password you chose. `OPTIMIZER_URL` is where the optimizer runs (step 4). `.env` is ignored by Git and must never be committed.
+Edit `.env` and set `DB_PASSWORD` to the password you chose. Set `JWT_SECRET` to a long random value, which signs the login tokens:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Anyone who knows `JWT_SECRET` can log in as any user, so keep it as private as a password. `OPTIMIZER_URL` is where the optimizer runs (step 4). `.env` is ignored by Git and must never be committed.
 
 ### 3. Install and run
 
@@ -134,15 +151,21 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`. Teams, members and tasks are created through the API for now.
+Open `http://localhost:5173` and create an account. Teams, members and tasks are created through the API for now (log in first, so the session cookie is sent).
 
 ## API
 
 All request and response bodies are JSON.
 
+Everything except `/api/health` and `/api/auth/*` needs a logged-in user (the `session` cookie) and answers `401` without one. You only ever see your own teams and skills.
+
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/api/health` | Server and database status |
+| POST | `/api/auth/register` | Create an account (`email`, `password` of at least 8 characters) and log in |
+| POST | `/api/auth/login` | Log in (`email`, `password`); sets the session cookie |
+| POST | `/api/auth/logout` | Log out; clears the session cookie |
+| GET | `/api/auth/me` | The logged-in user |
 | POST | `/api/teams` | Create a team (`name`, `hoursPerPoint`) |
 | GET | `/api/teams` | List teams |
 | GET | `/api/teams/:id` | Get one team |
@@ -162,12 +185,18 @@ All request and response bodies are JSON.
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/teams \
+# Log in and keep the session cookie in cookies.txt
+curl -c cookies.txt -X POST http://localhost:3000/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email": "you@example.com", "password": "your-password"}'
+
+# Send the cookie with each request
+curl -b cookies.txt -X POST http://localhost:3000/api/teams \
   -H "Content-Type: application/json" \
   -d '{"name": "Alpha", "hoursPerPoint": 2}'
 ```
 
-Errors use these status codes: `400` invalid input, `404` not found, `409` conflict (duplicate name, dependency loop, overlapping sprint, or a backlog that changed while planning), `500` unexpected error, `502` the optimizer failed, `503` the optimizer is not reachable.
+Errors use these status codes: `400` invalid input, `401` not logged in (or wrong email or password), `404` not found (including another user's team), `409` conflict (duplicate name, dependency loop, overlapping sprint, or a backlog that changed while planning), `500` unexpected error, `502` the optimizer failed, `503` the optimizer is not reachable.
 
 ### Optimizer API
 
@@ -205,7 +234,7 @@ How it decides: each task is a yes/no choice per member. The solver keeps every 
 The tests use a separate database, so they never touch your real data. They refuse to run unless the database name ends in `_test`.
 
 1. Create `sprintplanner_test` the same way as in step 1 (same schema, same `GRANT`).
-2. Copy `.env` to `.env.test` and change `DB_NAME` to `sprintplanner_test`.
+2. Copy `.env` to `.env.test` and change `DB_NAME` to `sprintplanner_test`. It needs a `JWT_SECRET` too (any 32 characters or more).
 3. Run:
 
 ```bash
@@ -245,6 +274,7 @@ In CI, GitHub Actions runs all three on every pull request: it starts a temporar
 - [x] Sprint optimizer (Python, FastAPI, OR-Tools)
 - [x] Save and explain sprint plans
 - [x] Sprint plan screen (React)
+- [x] Accounts and login
 - [ ] Team and backlog screens (React)
 - [ ] Member leave (reduces capacity)
 - [ ] Story point prediction (baselines, TF-IDF + XGBoost, DistilBERT)

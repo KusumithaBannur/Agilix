@@ -49,6 +49,8 @@ jobs:
       DB_NAME: sprintplanner_test
       DB_USER: sprintplanner
       DB_PASSWORD: ci_only_password
+      # Signs login tokens in the tests. Like the passwords above, it only exists in CI.
+      JWT_SECRET: ci-only-jwt-secret-not-used-anywhere-else
 
     steps:
       - name: Check out the code
