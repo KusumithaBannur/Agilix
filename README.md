@@ -4,7 +4,7 @@
 
 An AI-assisted sprint planner for agile teams. A team records its members, their skills and weekly hours, and a backlog of tasks with priorities, deadlines and dependencies. Agilix turns that backlog into a sprint plan that respects capacity, skills and dependencies, and suggests story points with a machine learning model.
 
-> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan screen and automated tests are built. The team and backlog screens and the story point model are planned (see [Roadmap](#roadmap)).
+> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan and team screens and automated tests are built. The backlog screen and the story point model are planned (see [Roadmap](#roadmap)).
 
 ## Features
 
@@ -17,11 +17,12 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 - **Sprint optimizer** (Python, FastAPI, Google OR-Tools CP-SAT): chooses which tasks go into a sprint and who does each one, within every member's hours, required skills and task dependencies. It plans as many high-priority tasks as possible, uses deadlines to break ties, shares the work fairly, and explains every task it leaves out.
 - **Sprint plans**: the backend works out each member's hours for the sprint (weekly hours spread over Monday to Friday), sends the backlog to the optimizer, and saves the plan in one transaction. Tasks planned in an earlier sprint count as done, and tasks planned in another sprint are left alone. If the optimizer is down, the earlier plan is kept and the API answers `503`.
 - **Sprint plan screen** (React, TypeScript): log in or create an account, choose a team, create a sprint, plan it with one click, and see each member's tasks and load, and why each remaining task was left out.
+- **Team screen** (React): create a team, add skills, and add, edit and remove members with their weekly hours and skills. Removing a member asks first; their planned tasks go back to the backlog.
 - **Input validation** with clear error messages, parameterised SQL, and transactions so that a request is saved completely or not at all.
 - **Automated tests**: Vitest + Supertest for the backend, Vitest + Testing Library for the frontend, pytest for the optimizer, all running in GitHub Actions on every pull request.
 
 ### Planned
-- **Team and backlog screens** in React.
+- **Backlog screen** in React.
 - **Story point suggestions** from models trained on real project data, compared against simple baselines.
 
 ## Tech stack
@@ -69,7 +70,7 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │       ├── App.tsx               # Shows the login page or the workspace
 │       ├── api.ts                # Types and every call to the backend
 │       ├── useLoad.ts            # Hook for loading data
-│       ├── components/           # Login page, team picker, sprint list, new sprint form, sprint plan
+│       ├── components/           # Login page, team picker, team and member forms, sprints, sprint plan
 │       └── test/                 # Test setup and the fake backend
 └── optimizer/
     ├── main.py                   # FastAPI app: POST /optimize, GET /health
@@ -151,7 +152,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173` and create an account. Teams, members and tasks are created through the API for now (log in first, so the session cookie is sent).
+Open `http://localhost:5173`, create an account, then create a team and add its members on the **Team** tab. Tasks are created through the API for now (log in first, so the session cookie is sent).
 
 ## API
 
@@ -173,6 +174,8 @@ Everything except `/api/health` and `/api/auth/*` needs a logged-in user (the `s
 | GET | `/api/skills` | List skills |
 | POST | `/api/teams/:teamId/members` | Add a member (`name`, `weeklyHours`, `skillIds`) |
 | GET | `/api/teams/:teamId/members` | List a team's members with their skills |
+| PATCH | `/api/teams/:teamId/members/:memberId` | Change a member: any of `name`, `weeklyHours`, `skillIds` (replaces their skills) |
+| DELETE | `/api/teams/:teamId/members/:memberId` | Remove a member (their planned tasks go back to the backlog) |
 | POST | `/api/teams/:teamId/tasks` | Create a task (`title`, `priority`, optional `description`, `deadline`, `storyPoints`, `requiredSkillId`, `dependsOn`) |
 | GET | `/api/teams/:teamId/tasks` | List tasks by priority |
 | POST | `/api/teams/:teamId/tasks/:taskId/dependencies` | Add a dependency (`dependsOnTaskId`); refused with 409 if it would create a loop |
@@ -275,6 +278,7 @@ In CI, GitHub Actions runs all three on every pull request: it starts a temporar
 - [x] Save and explain sprint plans
 - [x] Sprint plan screen (React)
 - [x] Accounts and login
-- [ ] Team and backlog screens (React)
+- [x] Team screen (React)
+- [ ] Backlog screen (React)
 - [ ] Member leave (reduces capacity)
 - [ ] Story point prediction (baselines, TF-IDF + XGBoost, DistilBERT)

@@ -17,6 +17,31 @@ export type Team = {
     hoursPerPoint: number;
 };
 
+export type NewTeam = {
+  name: string;
+  hoursPerPoint: number;
+};
+
+export type Skill = {
+  id: number;
+  name: string;
+};
+
+export type Member = {
+  id: number;
+  teamId: number;
+  name: string;
+  weeklyHours: number;
+  skills: Skill[];
+};
+
+/** What the member form sends, both when adding and when editing a member. */
+export type MemberInput = {
+  name: string;
+  weeklyHours: number;
+  skillIds: number[];
+};
+
 export type Sprint = {
     id: number;
     teamId: number;
@@ -143,6 +168,28 @@ export const api = {
   logout: () => request<null>("/auth/logout", { method: "POST" }),
 
   listTeams: () => request<Team[]>("/teams"),
+
+  createTeam: (team: NewTeam) =>
+    request<Team>("/teams", { method: "POST", body: JSON.stringify(team) }),
+
+  listSkills: () => request<Skill[]>("/skills"),
+
+  createSkill: (name: string) =>
+    request<Skill>("/skills", { method: "POST", body: JSON.stringify({ name }) }),
+
+  listMembers: (teamId: number) => request<Member[]>(`/teams/${teamId}/members`),
+
+  createMember: (teamId: number, member: MemberInput) =>
+    request<Member>(`/teams/${teamId}/members`, { method: "POST", body: JSON.stringify(member) }),
+
+  updateMember: (teamId: number, memberId: number, member: MemberInput) =>
+    request<Member>(`/teams/${teamId}/members/${memberId}`, {
+      method: "PATCH",
+      body: JSON.stringify(member),
+    }),
+
+  deleteMember: (teamId: number, memberId: number) =>
+    request<null>(`/teams/${teamId}/members/${memberId}`, { method: "DELETE" }),
 
   listSprints: (teamId: number) => request<Sprint[]>(`/teams/${teamId}/sprints`),
 
