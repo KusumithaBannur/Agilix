@@ -1,6 +1,16 @@
 //Types and calls for the Agilix backend. All paths start with /api: in development,
 //Vite forwards them to the backend (see vite.config.ts).
 
+export type User = {
+  id: number;
+  email: string;
+};
+
+export type Credentials = {
+  email: string;
+  password: string;
+};
+
 export type Team = {
     id: number;
     name: string;
@@ -81,9 +91,18 @@ function messageFrom(body: ErrorBody | null): string | undefined {
   return body.error;
 }
 
+// Called when the server says the session is no longer valid (expired, or logged out
+// in another tab), so the app can show the login page again.
+let sessionExpired: () => void = () => {};
+
+export function onSessionExpired(handler: () => void) {
+  sessionExpired = handler;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res: Response;
   try {
+    // The session cookie is sent automatically: the page and /api are the same origin.
     res = await fetch(`/api${path}`, {
       ...init,
       headers: { "Content-Type": "application/json", ...init.headers },
@@ -93,6 +112,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   const body = await res.json().catch(() => null);
+  // A 401 from /auth/... is an answer to a login attempt, not a lost session.
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    sessionExpired();
+  }
   if (!res.ok) {
     // No JSON body on a 5xx usually means the dev proxy could not reach the backend.
     const fallback = res.status >= 500 ? SERVER_DOWN : `Request failed (${res.status})`;
@@ -102,6 +125,23 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  /** The logged-in user, or null if nobody is logged in. */
+  me: () =>
+    request<User>("/auth/me").catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 401) {
+        return null;
+      }
+      throw error;
+    }),
+
+  login: (credentials: Credentials) =>
+    request<User>("/auth/login", { method: "POST", body: JSON.stringify(credentials) }),
+
+  register: (credentials: Credentials) =>
+    request<User>("/auth/register", { method: "POST", body: JSON.stringify(credentials) }),
+
+  logout: () => request<null>("/auth/logout", { method: "POST" }),
+
   listTeams: () => request<Team[]>("/teams"),
 
   listSprints: (teamId: number) => request<Sprint[]>(`/teams/${teamId}/sprints`),

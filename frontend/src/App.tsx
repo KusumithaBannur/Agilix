@@ -1,52 +1,73 @@
-import { useState } from "react";
-import { api } from "./api";
-import { SprintsPage } from "./components/SprintsPage";
-import { useLoad } from "./useLoad";
+import { useEffect, useState } from "react";
+import { api, errorMessage, onSessionExpired, type User } from "./api";
+import { LoginPage } from "./components/LoginPage";
+import { Workspace } from "./components/Workspace";
+
+type Session =
+  | { status: "checking" }
+  | { status: "error"; message: string }
+  | { status: "ready"; user: User | null };
 
 export default function App() {
-  const teams = useLoad("teams", () => api.listTeams());
-  const [teamId, setTeamId] = useState<number | null>(null);
-  const team = teams.data?.find((t) => t.id === teamId);
+  const [session, setSession] = useState<Session>({ status: "checking" });
+  const [attempt, setAttempt] = useState(0);
 
-  return (
-    <>
-      <header className="topbar">
-        <h1>Agilix</h1>
-        {teams.data && teams.data.length > 0 && (
-          <label className="team-picker">
-            Team
-            <select
-              value={teamId ?? ""}
-              onChange={(e) => setTeamId(e.target.value ? Number(e.target.value) : null)}
-            >
-              <option value="">Choose a team</option>
-              {teams.data.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </header>
+  useEffect(() => {
+    let ignore = false;
+    // The cookie cannot be read by this code (httpOnly), so ask the server who is logged in.
+    api.me().then(
+      (user) => {
+        if (!ignore) setSession({ status: "ready", user });
+      },
+      (error: unknown) => {
+        if (!ignore) setSession({ status: "error", message: errorMessage(error) });
+      },
+    );
+    // If the server later refuses the session (it expired), go back to the login page.
+    onSessionExpired(() => setSession({ status: "ready", user: null }));
+    return () => {
+      ignore = true;
+      onSessionExpired(() => {});
+    };
+  }, [attempt]);
 
-      <main>
-        {teams.loading && <p className="muted">Loading teams…</p>}
-        {teams.error && (
-          <p className="error" role="alert">
-            {teams.error}
-          </p>
-        )}
-        {teams.data?.length === 0 && (
-          <p className="muted">No teams yet. Create one through the API first.</p>
-        )}
-        {/* key: a different team gets a fresh page, so nothing from the last team is left over. */}
-        {team ? (
-          <SprintsPage key={team.id} team={team} />
-        ) : (
-          teams.data && teams.data.length > 0 && <p className="muted">Choose a team to see its sprints.</p>
-        )}
+  async function handleLogout() {
+    try {
+      await api.logout();
+    } catch {
+      // Even if the server cannot be reached, show the login page: the session cookie
+      // expires on its own, and logging in again replaces it.
+    }
+    setSession({ status: "ready", user: null });
+  }
+
+  if (session.status === "checking") {
+    return <p className="muted center">Loading…</p>;
+  }
+
+  if (session.status === "error") {
+    return (
+      <main className="login">
+        <p className="error" role="alert">
+          {session.message}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setSession({ status: "checking" });
+            setAttempt((a) => a + 1);
+          }}
+        >
+          Try again
+        </button>
       </main>
-    </>
-  );
+    );
+  }
+
+  if (!session.user) {
+    return <LoginPage onLoggedIn={(user) => setSession({ status: "ready", user })} />;
+  }
+
+  // key: another user gets a fresh workspace, so nothing from the last user is left over.
+  return <Workspace key={session.user.id} user={session.user} onLogout={handleLogout} />;
 }

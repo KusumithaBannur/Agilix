@@ -1,10 +1,20 @@
 BEGIN;
 
+CREATE TABLE users(
+
+   id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+   email         TEXT NOT NULL UNIQUE,
+   password_hash TEXT NOT NULL,
+   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE teams(
    
    id              INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-   name            TEXT NOT NULL UNIQUE,
-   hours_per_point NUMERIC(5,2) NOT NULL CHECK (hours_per_point > 0)
+   owner_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+   name            TEXT NOT NULL,
+   hours_per_point NUMERIC(5,2) NOT NULL CHECK (hours_per_point > 0),
+   UNIQUE(owner_id, name)
 );
 
 CREATE TABLE members(
@@ -17,8 +27,10 @@ CREATE TABLE members(
 
 CREATE TABLE skills(
 
-   id   INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-   name TEXT NOT NULL UNIQUE
+   id       INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+   owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+   name     TEXT NOT NULL,
+   UNIQUE(owner_id, name)
 );
 
 CREATE TABLE member_skills(

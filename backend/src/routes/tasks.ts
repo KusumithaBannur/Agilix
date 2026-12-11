@@ -1,7 +1,8 @@
 import { type Request, Router } from "express";
 import { z } from "zod";
-import { isDatabaseError, pool, teamExists } from "../db.js";
+import { isDatabaseError, ownsSkills, pool, teamExists } from "../db.js";
 import { findPath, type Edge } from "../graph.js";
+import { userIdOf } from "../guards.js";
 import { idSchema, sendValidationError } from "../validation.js";
 
 export const tasksRouter = Router({ mergeParams: true });
@@ -101,6 +102,12 @@ tasksRouter.post("/", async (req: Request<TeamParams>, res) => {
 
   const task = result.data;
   const dependsOn = [...new Set(task.dependsOn)];
+  
+  // Skills belong to a user: another user's skill counts as one that does not exist.
+  if (task.requiredSkillId !== undefined && !(await ownsSkills(userIdOf(req), [task.requiredSkillId]))) {
+    res.status(400).json({ error: "Required skill does not exist" });
+    return;
+  }
 
   const client = await pool.connect();
   try {

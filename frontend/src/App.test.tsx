@@ -9,6 +9,9 @@ const TEAMS = [
   { id: 2, name: "Beta", hoursPerPoint: 3 },
 ];
 
+// Every test starts logged in, unless it says otherwise.
+const ME = { path: "/auth/me", body: { id: 1, email: "owner@example.com" } };
+
 const SPRINT_1 = { id: 10, teamId: 1, name: "Sprint 1", startDate: "2026-12-07", endDate: "2026-12-18" };
 const EMPTY_PLAN = { sprintId: 10, assignments: [], memberLoad: [] };
 
@@ -16,6 +19,7 @@ describe("App", () => {
   it("lists the teams and shows a team's sprints once it is chosen", async () => {
     // Given two teams, and a sprint in Alpha
     mockApi([
+      ME,
       { path: "/teams", body: TEAMS },
       { path: "/teams/1/sprints", body: [SPRINT_1] },
     ]);
@@ -40,7 +44,7 @@ describe("App", () => {
   });
 
   it("explains what to do when there are no teams yet", async () => {
-    mockApi([{ path: "/teams", body: [] }]);
+    mockApi([ME, { path: "/teams", body: [] }]);
 
     render(<App />);
 
@@ -50,7 +54,7 @@ describe("App", () => {
 
 describe("New sprint form", () => {
   async function openAlpha(routes: Parameters<typeof mockApi>[0]) {
-    const calls = mockApi([{ path: "/teams", body: TEAMS }, ...routes]);
+    const calls = mockApi([ME, { path: "/teams", body: TEAMS }, ...routes]);
     const user = userEvent.setup();
     render(<App />);
     await user.selectOptions(await screen.findByLabelText("Team"), "Alpha");
