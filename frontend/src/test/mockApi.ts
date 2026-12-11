@@ -32,10 +32,11 @@ export function mockApi(routes: Route[]) {
         return Response.json({ error: `No mock for ${method} ${url}` }, { status: 404 });
       }
       const status = route.status ?? 200;
+      // Called even for a 204, so a route can change what later requests see.
+      const body = typeof route.body === "function" ? route.body() : route.body;
       if (status === 204) {
         return new Response(null, { status }); // "No Content": a 204 cannot have a body
       }
-      const body = typeof route.body === "function" ? route.body() : route.body;
       return Response.json(body ?? null, { status });
     }),
   );

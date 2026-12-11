@@ -22,8 +22,12 @@ describe("each user sees only their own data", () => {
   });
 
   it("answers 404 for every route of another user's team, as if it did not exist", async () => {
-    // Given the owner's team with a task and a sprint
+    // Given the owner's team with a member, a task and a sprint
     const team = await createTeam("Alpha");
+    const member = await api
+      .post(`/api/teams/${team.id}/members`)
+      .send({ name: "Priya", weeklyHours: 40 })
+      .expect(201);
     const task = await createTask(team.id, "Login page");
     const sprint = await api
       .post(`/api/teams/${team.id}/sprints`)
@@ -36,6 +40,8 @@ describe("each user sees only their own data", () => {
       other.get(base),
       other.get(`${base}/members`),
       other.post(`${base}/members`).send({ name: "Mallory", weeklyHours: 40 }),
+      other.patch(`${base}/members/${member.body.id}`).send({ name: "Mallory" }),
+      other.delete(`${base}/members/${member.body.id}`),
       other.get(`${base}/tasks`),
       other.post(`${base}/tasks`).send({ title: "Sneaky task", priority: 1 }),
       other.post(`${base}/tasks/${task.id}/dependencies`).send({ dependsOnTaskId: task.id }),
@@ -50,8 +56,9 @@ describe("each user sees only their own data", () => {
       expect(res.body).toEqual({ error: "Team not found" });
     }
 
-    // And nothing was added to the owner's team
-    expect((await api.get(`${base}/members`)).body).toEqual([]);
+    // And nothing in the owner's team was added, changed or removed
+    const members = (await api.get(`${base}/members`)).body;
+    expect(members.map((m: { name: string }) => m.name)).toEqual(["Priya"]);
     expect((await api.get(`${base}/tasks`)).body).toHaveLength(1);
   });
 
@@ -68,10 +75,17 @@ describe("each user sees only their own data", () => {
     const ownersSkill = await createSkill("React");
     const team = await other.post("/api/teams").send({ name: "Beta", hoursPerPoint: 2 }).expect(201);
 
-    // When the other user tries to give that skill to a member or a task
+    // When the other user tries to give that skill to a new member, an existing member or a task
     const member = await other
       .post(`/api/teams/${team.body.id}/members`)
       .send({ name: "Mallory", weeklyHours: 40, skillIds: [ownersSkill.id] });
+    const existing = await other
+      .post(`/api/teams/${team.body.id}/members`)
+      .send({ name: "Eve", weeklyHours: 40 })
+      .expect(201);
+    const edited = await other
+      .patch(`/api/teams/${team.body.id}/members/${existing.body.id}`)
+      .send({ skillIds: [ownersSkill.id] });
     const task = await other
       .post(`/api/teams/${team.body.id}/tasks`)
       .send({ title: "Sneaky task", priority: 1, requiredSkillId: ownersSkill.id });
@@ -79,6 +93,8 @@ describe("each user sees only their own data", () => {
     // Then it is treated as a skill that does not exist
     expect(member.status).toBe(400);
     expect(member.body.error).toBe("One or more skill ids do not exist");
+    expect(edited.status).toBe(400);
+    expect(edited.body.error).toBe("One or more skill ids do not exist");
     expect(task.status).toBe(400);
     expect(task.body.error).toBe("Required skill does not exist");
   });
