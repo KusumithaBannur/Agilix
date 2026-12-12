@@ -4,7 +4,7 @@
 
 An AI-assisted sprint planner for agile teams. A team records its members, their skills and weekly hours, and a backlog of tasks with priorities, deadlines and dependencies. Agilix turns that backlog into a sprint plan that respects capacity, skills and dependencies, and suggests story points with a machine learning model.
 
-> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan and team screens and automated tests are built. The backlog screen and the story point model are planned (see [Roadmap](#roadmap)).
+> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan, backlog and team screens and automated tests are built. The story point model is planned (see [Roadmap](#roadmap)).
 
 ## Features
 
@@ -18,11 +18,11 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 - **Sprint plans**: the backend works out each member's hours for the sprint (weekly hours spread over Monday to Friday), sends the backlog to the optimizer, and saves the plan in one transaction. Tasks planned in an earlier sprint count as done, and tasks planned in another sprint are left alone. If the optimizer is down, the earlier plan is kept and the API answers `503`.
 - **Sprint plan screen** (React, TypeScript): log in or create an account, choose a team, create a sprint, plan it with one click, and see each member's tasks and load, and why each remaining task was left out.
 - **Team screen** (React): create a team, add skills, and add, edit and remove members with their weekly hours and skills. Removing a member asks first; their planned tasks go back to the backlog.
+- **Backlog screen** (React): add, edit and delete tasks: title, description, priority, story points, deadline, required skill and the tasks each one must wait for. Tasks without story points are flagged, because the planner leaves them out. A change that would create a dependency loop is refused with a clear message.
 - **Input validation** with clear error messages, parameterised SQL, and transactions so that a request is saved completely or not at all.
 - **Automated tests**: Vitest + Supertest for the backend, Vitest + Testing Library for the frontend, pytest for the optimizer, all running in GitHub Actions on every pull request.
 
 ### Planned
-- **Backlog screen** in React.
 - **Story point suggestions** from models trained on real project data, compared against simple baselines.
 
 ## Tech stack
@@ -70,7 +70,7 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │       ├── App.tsx               # Shows the login page or the workspace
 │       ├── api.ts                # Types and every call to the backend
 │       ├── useLoad.ts            # Hook for loading data
-│       ├── components/           # Login page, team picker, team and member forms, sprints, sprint plan
+│       ├── components/           # Login page, team picker, backlog, team and member forms, sprints, sprint plan
 │       └── test/                 # Test setup and the fake backend
 └── optimizer/
     ├── main.py                   # FastAPI app: POST /optimize, GET /health
@@ -152,7 +152,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`, create an account, then create a team and add its members on the **Team** tab. Tasks are created through the API for now (log in first, so the session cookie is sent).
+Open `http://localhost:5173`, create an account, then create a team, add its members on the **Team** tab and its tasks on the **Backlog** tab.
 
 ## API
 
@@ -180,6 +180,8 @@ Everything except `/api/health` and `/api/auth/*` needs a logged-in user (the `s
 | GET | `/api/teams/:teamId/tasks` | List tasks by priority |
 | POST | `/api/teams/:teamId/tasks/:taskId/dependencies` | Add a dependency (`dependsOnTaskId`); refused with 409 if it would create a loop |
 | DELETE | `/api/teams/:teamId/tasks/:taskId/dependencies/:dependsOnTaskId` | Remove a dependency |
+| PATCH | `/api/teams/:teamId/tasks/:taskId` | Change a task: any of its fields; `null` clears an optional one, and `dependsOn` replaces its dependencies (a loop is refused with `409`) |
+| DELETE | `/api/teams/:teamId/tasks/:taskId` | Delete a task (also removes it from sprint plans and from other tasks' dependencies) |
 | POST | `/api/teams/:teamId/sprints` | Create a sprint (`name`, `startDate`, `endDate`); refused with 409 if it overlaps another sprint of the team |
 | GET | `/api/teams/:teamId/sprints` | List a team's sprints by start date |
 | POST | `/api/teams/:teamId/sprints/:sprintId/plan` | Plan the sprint with the optimizer and save it (replaces an earlier plan of this sprint); returns the assignments, each member's load and the reason for every task left out |
@@ -279,6 +281,6 @@ In CI, GitHub Actions runs all three on every pull request: it starts a temporar
 - [x] Sprint plan screen (React)
 - [x] Accounts and login
 - [x] Team screen (React)
-- [ ] Backlog screen (React)
+- [x] Backlog screen (React)
 - [ ] Member leave (reduces capacity)
 - [ ] Story point prediction (baselines, TF-IDF + XGBoost, DistilBERT)

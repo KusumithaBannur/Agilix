@@ -42,6 +42,22 @@ export type MemberInput = {
   skillIds: number[];
 };
 
+export type Task = {
+  id: number;
+  teamId: number;
+  title: string;
+  description: string | null;
+  priority: number;
+  deadline: string | null;
+  storyPoints: number | null;
+  requiredSkillId: number | null;
+  /** Ids of the tasks this task must wait for. */
+  dependsOn: number[];
+};
+
+/** What the task form sends, both when adding and when editing. null means "none". */
+export type TaskInput = Omit<Task, "id" | "teamId">;
+
 export type Sprint = {
     id: number;
     teamId: number;
@@ -190,6 +206,17 @@ export const api = {
 
   deleteMember: (teamId: number, memberId: number) =>
     request<null>(`/teams/${teamId}/members/${memberId}`, { method: "DELETE" }),
+
+  listTasks: (teamId: number) => request<Task[]>(`/teams/${teamId}/tasks`),
+
+  createTask: (teamId: number, task: TaskInput) =>
+    request<Task>(`/teams/${teamId}/tasks`, { method: "POST", body: JSON.stringify(task) }),
+
+  updateTask: (teamId: number, taskId: number, task: TaskInput) =>
+    request<Task>(`/teams/${teamId}/tasks/${taskId}`, { method: "PATCH", body: JSON.stringify(task) }),
+
+  deleteTask: (teamId: number, taskId: number) =>
+    request<null>(`/teams/${teamId}/tasks/${taskId}`, { method: "DELETE" }),
 
   listSprints: (teamId: number) => request<Sprint[]>(`/teams/${teamId}/sprints`),
 

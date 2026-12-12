@@ -44,6 +44,8 @@ describe("each user sees only their own data", () => {
       other.delete(`${base}/members/${member.body.id}`),
       other.get(`${base}/tasks`),
       other.post(`${base}/tasks`).send({ title: "Sneaky task", priority: 1 }),
+      other.patch(`${base}/tasks/${task.id}`).send({ title: "Changed" }),
+      other.delete(`${base}/tasks/${task.id}`),
       other.post(`${base}/tasks/${task.id}/dependencies`).send({ dependsOnTaskId: task.id }),
       other.delete(`${base}/tasks/${task.id}/dependencies/1`),
       other.get(`${base}/sprints`),
@@ -59,7 +61,8 @@ describe("each user sees only their own data", () => {
     // And nothing in the owner's team was added, changed or removed
     const members = (await api.get(`${base}/members`)).body;
     expect(members.map((m: { name: string }) => m.name)).toEqual(["Priya"]);
-    expect((await api.get(`${base}/tasks`)).body).toHaveLength(1);
+    const tasks = (await api.get(`${base}/tasks`)).body;
+    expect(tasks.map((t: { title: string }) => t.title)).toEqual(["Login page"]);
   });
 
   it("lets two users each have a team and a skill with the same name", async () => {
@@ -89,6 +92,13 @@ describe("each user sees only their own data", () => {
     const task = await other
       .post(`/api/teams/${team.body.id}/tasks`)
       .send({ title: "Sneaky task", priority: 1, requiredSkillId: ownersSkill.id });
+    const ownTask = await other
+      .post(`/api/teams/${team.body.id}/tasks`)
+      .send({ title: "Own task", priority: 1 })
+      .expect(201);
+    const editedTask = await other
+      .patch(`/api/teams/${team.body.id}/tasks/${ownTask.body.id}`)
+      .send({ requiredSkillId: ownersSkill.id });
 
     // Then it is treated as a skill that does not exist
     expect(member.status).toBe(400);
@@ -97,5 +107,7 @@ describe("each user sees only their own data", () => {
     expect(edited.body.error).toBe("One or more skill ids do not exist");
     expect(task.status).toBe(400);
     expect(task.body.error).toBe("Required skill does not exist");
+    expect(editedTask.status).toBe(400);
+    expect(editedTask.body.error).toBe("Required skill does not exist");
   });
 });
