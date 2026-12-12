@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type User } from "../api";
 import { useLoad } from "../useLoad";
+import { BacklogPage } from "./BacklogPage";
 import { NewTeamForm } from "./NewTeamForm";
 import { SprintsPage } from "./SprintsPage";
 import { TeamPage } from "./TeamPage";
@@ -10,9 +11,9 @@ type Props = {
   onLogout: () => void;
 };
 
-type View = "sprints" | "team";
+type View = "sprints" | "backlog" | "team";
 
-/** The app once someone is logged in: their teams, and the sprints or people of the chosen team. */
+/** The app once someone is logged in: their teams, and the sprints, tasks or people of the chosen team. */
 export function Workspace({ user, onLogout }: Props) {
   const teams = useLoad("teams", () => api.listTeams());
   const [teamId, setTeamId] = useState<number | null>(null);
@@ -84,16 +85,17 @@ export function Workspace({ user, onLogout }: Props) {
               <button type="button" aria-pressed={view === "sprints"} onClick={() => setView("sprints")}>
                 Sprints
               </button>
+              <button type="button" aria-pressed={view === "backlog"} onClick={() => setView("backlog")}>
+                Backlog
+              </button>
               <button type="button" aria-pressed={view === "team"} onClick={() => setView("team")}>
                 Team
               </button>
             </nav>
             {/* key: a different team gets a fresh page, so nothing from the last team is left over. */}
-            {view === "sprints" ? (
-              <SprintsPage key={team.id} team={team} />
-            ) : (
-              <TeamPage key={team.id} team={team} />
-            )}
+            {view === "sprints" && <SprintsPage key={team.id} team={team} />}
+            {view === "backlog" && <BacklogPage key={team.id} team={team} />}
+            {view === "team" && <TeamPage key={team.id} team={team} />}
           </>
         ) : (
           teams.data && teams.data.length > 0 && <p className="muted">Choose a team to see its sprints.</p>
