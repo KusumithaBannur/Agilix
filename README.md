@@ -4,7 +4,7 @@
 
 An AI-assisted sprint planner for agile teams. A team records its members, their skills and weekly hours, and a backlog of tasks with priorities, deadlines and dependencies. Agilix turns that backlog into a sprint plan that respects capacity, skills and dependencies, and suggests story points with a machine learning model.
 
-> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan, backlog and team screens and automated tests are built. The story point model is planned (see [Roadmap](#roadmap)).
+> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan, backlog and team screens, story point suggestions and automated tests are built. Member leave and a stronger story point model are planned (see [Roadmap](#roadmap)).
 
 ## Features
 
@@ -19,11 +19,13 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 - **Sprint plan screen** (React, TypeScript): log in or create an account, choose a team, create a sprint, plan it with one click, and see each member's tasks and load, and why each remaining task was left out.
 - **Team screen** (React): create a team, add skills, and add, edit and remove members with their weekly hours and skills. Removing a member asks first; their planned tasks go back to the backlog.
 - **Backlog screen** (React): add, edit and delete tasks: title, description, priority, story points, deadline, required skill and the tasks each one must wait for. Tasks without story points are flagged, because the planner leaves them out. A change that would create a dependency loop is refused with a clear message.
+- **Story point suggestions** (scikit-learn): a **Suggest points** button fills in story points from the task's title and description, scaled to the team's own earlier estimates. The model is measured against simple baselines on newer issues it never saw (see [Story point model](#story-point-model)).
 - **Input validation** with clear error messages, parameterised SQL, and transactions so that a request is saved completely or not at all.
 - **Automated tests**: Vitest + Supertest for the backend, Vitest + Testing Library for the frontend, pytest for the optimizer, all running in GitHub Actions on every pull request.
 
 ### Planned
-- **Story point suggestions** from models trained on real project data, compared against simple baselines.
+- **Member leave**, which reduces a member's hours in a sprint.
+- **A stronger story point model** (DistilBERT), kept only if it beats the current one on the same test.
 
 ## Tech stack
 
@@ -35,11 +37,12 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 | Authentication | scrypt (Node.js crypto), JWT (jose), httpOnly cookies |
 | Testing (backend) | Vitest, Supertest |
 | Optimizer | Python 3.14, FastAPI, Google OR-Tools (CP-SAT), Pydantic |
+| Machine learning | scikit-learn (TF-IDF, ridge regression) |
 | Testing (optimizer) | pytest |
 | Frontend | React 19, TypeScript, Vite |
 | Testing (frontend) | Vitest, Testing Library |
 | CI | GitHub Actions |
-| Planned | XGBoost, Hugging Face |
+| Planned | Hugging Face (DistilBERT) |
 
 ## Project structure
 
@@ -57,7 +60,7 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │   │   ├── db.ts                 # PostgreSQL connection pool
 │   │   ├── graph.ts              # Dependency loop detection (depth-first search)
 │   │   ├── capacity.ts           # Working days and each member's hours in a sprint
-│   │   ├── optimizer.ts          # Calls the optimizer and checks its answer
+│   │   ├── optimizer.ts          # Calls the optimizer and the story point model, and checks their answers
 │   │   ├── validation.ts         # Shared input validation helpers
 │   │   └── routes/               # auth, teams, skills, members, tasks, sprints, plans
 │   └── tests/                    # API and unit tests
@@ -73,9 +76,13 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │       ├── components/           # Login page, team picker, backlog, team and member forms, sprints, sprint plan
 │       └── test/                 # Test setup and the fake backend
 └── optimizer/
-    ├── main.py                   # FastAPI app: POST /optimize, GET /health
+    ├── main.py                   # FastAPI app: POST /optimize, POST /estimate, GET /health
     ├── models.py                 # Request and response shapes (Pydantic)
     ├── solver.py                 # The CP-SAT model and the reasons for unplanned tasks
+    ├── estimator.py              # The story point model: train, suggest, save and load
+    ├── train_estimator.py        # Downloads the dataset, measures the model, saves it
+    ├── data/                     # The downloaded dataset (not committed)
+    ├── artifacts/                # The trained model (not committed)
     └── tests/                    # pytest tests
 ```
 
@@ -143,6 +150,14 @@ uvicorn main:app --reload --port 8000
 
 Interactive API docs open at `http://localhost:8000/docs`. Keep it running while you plan sprints through the backend.
 
+To turn on story point suggestions, train the model once (in a second terminal, from the `optimizer` folder with the virtual environment active). It downloads the dataset (about 17 MB), prints how well the model does, and saves it to `artifacts/`. It takes a few minutes:
+
+```bash
+python train_estimator.py
+```
+
+Without it, everything else works and the **Suggest points** button explains that the model is not trained yet.
+
 ### 5. Run the frontend
 
 From the `frontend` folder, with the backend and the optimizer running:
@@ -182,6 +197,7 @@ Everything except `/api/health` and `/api/auth/*` needs a logged-in user (the `s
 | DELETE | `/api/teams/:teamId/tasks/:taskId/dependencies/:dependsOnTaskId` | Remove a dependency |
 | PATCH | `/api/teams/:teamId/tasks/:taskId` | Change a task: any of its fields; `null` clears an optional one, and `dependsOn` replaces its dependencies (a loop is refused with `409`) |
 | DELETE | `/api/teams/:teamId/tasks/:taskId` | Delete a task (also removes it from sprint plans and from other tasks' dependencies) |
+| POST | `/api/teams/:teamId/tasks/estimate` | Suggest story points (`title`, optional `description`), scaled to the team's estimated tasks; `503` if the model is not trained |
 | POST | `/api/teams/:teamId/sprints` | Create a sprint (`name`, `startDate`, `endDate`); refused with 409 if it overlaps another sprint of the team |
 | GET | `/api/teams/:teamId/sprints` | List a team's sprints by start date |
 | POST | `/api/teams/:teamId/sprints/:sprintId/plan` | Plan the sprint with the optimizer and save it (replaces an earlier plan of this sprint); returns the assignments, each member's load and the reason for every task left out |
@@ -234,6 +250,28 @@ Reasons a task can be left out: `no_story_points`, `no_member_with_skill`, `too_
 
 How it decides: each task is a yes/no choice per member. The solver keeps every member within their hours, matches required skills, only plans a task when the tasks it depends on are planned too, and then picks the set of tasks that includes as many priority-1 tasks as possible, then priority 2, and so on, with deadlines inside the sprint breaking ties. Keeping that choice, it then shares the work so the busiest member is as lightly loaded as possible (relative to their own hours).
 
+`POST /estimate` takes a task's `title`, optional `description`, and the `teamStoryPoints` of the team's estimated tasks. It returns `{ "storyPoints": 5, "basis": "team" }`, or `"basis": "default"` when the team has fewer than 3 estimated tasks.
+
+## Story point model
+
+**Data.** The public dataset from Choetkiertikul et al., [*A deep learning model for estimating story points*](https://doi.org/10.1109/TSE.2018.2792473) (IEEE TSE, 2018): 23,313 issues with story points from 16 open-source projects, each with a title and description. `train_estimator.py` downloads it from the [authors' repository](https://github.com/morakotch/datasets). The dataset has no license file, so neither the data nor the trained model is committed.
+
+**The problem with story points.** Points are relative to each team: one team's 3 is another team's 8. So the model does not predict points directly. It predicts how much bigger or smaller a task is than the team's typical task, and the answer is scaled by that team's median story points. A team with fewer than 3 estimated tasks gets the median of the training data instead.
+
+**Model.** TF-IDF of the title and description (words and word pairs), then ridge regression on log(points / team median). Suggestions are rounded to the planning poker scale 1, 2, 3, 5, 8, 13, 20, 40, 100. XGBoost on the same features (reduced to 200 dimensions) was tried and was no better on the validation set, so the simpler model was kept.
+
+**How it is measured.** Each project is split by time: the oldest 60% to train, the next 20% to choose the regularisation strength, and the newest 20% to test, once. A random split would put near-identical issues from the same weeks on both sides and make the score look better than it is.
+
+**Results** on the test part (4,671 issues), as mean absolute error in story points (lower is better):
+
+| Method | All issues | Mean of the 16 projects |
+|---|---|---|
+| Guess the median of all projects | 3.26 | 2.96 |
+| Guess the team's own median | 2.98 | 2.55 |
+| **Model, rounded to the scale** | **2.82** | **2.41** |
+
+The model is about 5% better than the team's own median and does better on 13 of the 16 projects. That is a modest gain: story points are hard to predict from text alone, and research on this dataset has found the same. The suggestion is a starting point, and the team can change it.
+
 ## Testing
 
 The tests use a separate database, so they never touch your real data. They refuse to run unless the database name ends in `_test`.
@@ -248,7 +286,7 @@ npm test
 
 The backend tests do not need Python: they start a small fake optimizer inside the test run.
 
-Optimizer tests (from the `optimizer` folder, with the virtual environment active):
+Optimizer tests (from the `optimizer` folder, with the virtual environment active). They train a tiny model on a few made-up tasks, so they need neither the dataset nor the trained model:
 
 ```bash
 python -m pytest
@@ -282,5 +320,6 @@ In CI, GitHub Actions runs all three on every pull request: it starts a temporar
 - [x] Accounts and login
 - [x] Team screen (React)
 - [x] Backlog screen (React)
+- [x] Story point suggestions (TF-IDF + ridge regression, measured against baselines)
 - [ ] Member leave (reduces capacity)
-- [ ] Story point prediction (baselines, TF-IDF + XGBoost, DistilBERT)
+- [ ] DistilBERT story point model (compared with the current one on the same test)

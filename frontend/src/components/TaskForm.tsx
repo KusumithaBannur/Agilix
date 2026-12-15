@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { errorMessage, type Skill, type Task, type TaskInput } from "../api";
+import { errorMessage, type Skill, type StoryPointSuggestion, type Task, type TaskInput } from "../api";
 import { PRIORITY_LABELS } from "../priority";
 
 type Props = {
@@ -9,11 +9,13 @@ type Props = {
   /** The task being edited. Leave it out to add a new task. */
   task?: Task;
   onSubmit: (input: TaskInput) => Promise<void>;
+  /** Asks the story point model for a suggestion, from the title and description. */
+  onSuggest: (title: string, description: string | null) => Promise<StoryPointSuggestion>;
   onCancel?: () => void;
 };
 
 /** One form for both adding and editing a task. Empty optional fields are sent as null. */
-export function TaskForm({ skills, tasks, task, onSubmit, onCancel }: Props) {
+export function TaskForm({ skills, tasks, task, onSubmit, onSuggest, onCancel }: Props) {
   const [title, setTitle] = useState(task?.title ?? "");
   const [description, setDescription] = useState(task?.description ?? "");
   const [priority, setPriority] = useState(String(task?.priority ?? 2));
@@ -23,6 +25,9 @@ export function TaskForm({ skills, tasks, task, onSubmit, onCancel }: Props) {
   const [skillId, setSkillId] = useState(task?.requiredSkillId ? String(task.requiredSkillId) : "");
   const [dependsOn, setDependsOn] = useState<number[]>(task?.dependsOn ?? []);
   const [saving, setSaving] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  // Where the last suggestion came from, shown under the button until the points are changed.
+  const [suggestedBasis, setSuggestedBasis] = useState<StoryPointSuggestion["basis"] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // A task cannot depend on itself, so it is not offered.
@@ -30,6 +35,22 @@ export function TaskForm({ skills, tasks, task, onSubmit, onCancel }: Props) {
 
   function toggleDependency(id: number) {
     setDependsOn((ids) => (ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]));
+  }
+
+  // Fills in the story points; the user can still change them before saving.
+  async function suggestPoints() {
+    setSuggesting(true);
+    setError(null);
+    try {
+      const suggestion = await onSuggest(title.trim(), description.trim() || null);
+      setStoryPoints(String(suggestion.storyPoints));
+      setSuggestedBasis(suggestion.basis);
+    } catch (e) {
+      // e.g. "Story point suggestions are not set up yet: the model has not been trained."
+      setError(errorMessage(e));
+    } finally {
+      setSuggesting(false);
+    }
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -55,6 +76,7 @@ export function TaskForm({ skills, tasks, task, onSubmit, onCancel }: Props) {
         setDeadline("");
         setSkillId("");
         setDependsOn([]);
+        setSuggestedBasis(null);
       }
     } catch (e) {
       // e.g. "This would create a dependency loop"
@@ -98,7 +120,10 @@ export function TaskForm({ skills, tasks, task, onSubmit, onCancel }: Props) {
             max={100}
             step={1}
             value={storyPoints}
-            onChange={(e) => setStoryPoints(e.target.value)}
+            onChange={(e) => {
+              setStoryPoints(e.target.value);
+              setSuggestedBasis(null);
+            }}
             placeholder="None"
           />
         </label>
@@ -106,6 +131,23 @@ export function TaskForm({ skills, tasks, task, onSubmit, onCancel }: Props) {
           Deadline
           <input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
         </label>
+      </div>
+      <div className="suggest">
+        <button
+          type="button"
+          className="secondary"
+          onClick={suggestPoints}
+          disabled={suggesting || saving || !title.trim()}
+        >
+          {suggesting ? "Suggesting…" : "Suggest points"}
+        </button>
+        {suggestedBasis && (
+          <p className="muted">
+            {suggestedBasis === "team"
+              ? "Suggested from the text, on your team's scale. Change it if it looks wrong."
+              : "Suggested from the text, on a typical scale: estimate 3 tasks to use your team's own."}
+          </p>
+        )}
       </div>
       <label>
         Required skill

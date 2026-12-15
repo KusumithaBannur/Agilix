@@ -32,21 +32,30 @@ export type OptimizerResponse = z.infer<typeof optimizerResponseSchema>;
 export class OptimizerUnavailableError extends Error {}
 
 /** The optimizer answered, but with an error or with something we cannot use. */
-export class OptimizerFailedError extends Error {}
+export class OptimizerFailedError extends Error {
+  constructor(
+    message: string,
+    // The HTTP status the optimizer answered with, if the problem was an error status.
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
 
 // The solver itself stops after 10 seconds; this leaves room for the network and start-up.
 const TIMEOUT_MS = 30_000;
 
-export async function callOptimizer(request: OptimizerRequest): Promise<OptimizerResponse> {
+/** Sends a POST to the optimizer and checks the shape of its answer. */
+async function postToOptimizer<T>(path: string, body: unknown, schema: z.ZodType<T>): Promise<T> {
   // Read on every call (not once at start-up), so tests can point it at a fake optimizer.
   const baseUrl = process.env.OPTIMIZER_URL ?? "http://localhost:8000";
 
   let res: globalThis.Response;
   try {
-    res = await fetch(`${baseUrl}/optimize`, {
+    res = await fetch(`${baseUrl}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(request),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (error) {
@@ -57,12 +66,37 @@ export async function callOptimizer(request: OptimizerRequest): Promise<Optimize
 
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    throw new OptimizerFailedError(`Optimizer answered ${res.status}: ${detail.slice(0, 500)}`);
+    throw new OptimizerFailedError(
+      `Optimizer answered ${res.status} to ${path}: ${detail.slice(0, 500)}`,
+      res.status,
+    );
   }
 
-  const parsed = optimizerResponseSchema.safeParse(await res.json().catch(() => null));
+  const parsed = schema.safeParse(await res.json().catch(() => null));
   if (!parsed.success) {
-    throw new OptimizerFailedError("Optimizer returned an answer in an unexpected shape");
+    throw new OptimizerFailedError(`Optimizer returned an answer to ${path} in an unexpected shape`);
   }
   return parsed.data;
+}
+
+export function callOptimizer(request: OptimizerRequest): Promise<OptimizerResponse> {
+  return postToOptimizer("/optimize", request, optimizerResponseSchema);
+}
+
+// What the optimizer's story point model expects and returns (see optimizer/models.py).
+export type EstimateRequest = {
+  title: string;
+  description: string | null;
+  teamStoryPoints: number[];
+};
+
+const estimateResponseSchema = z.object({
+  storyPoints: z.number().int().positive(),
+  basis: z.enum(["team", "default"]),
+});
+
+export type EstimateResponse = z.infer<typeof estimateResponseSchema>;
+
+export function callEstimator(request: EstimateRequest): Promise<EstimateResponse> {
+  return postToOptimizer("/estimate", request, estimateResponseSchema);
 }

@@ -194,4 +194,54 @@ describe("Backlog page", () => {
     expect(writes(calls)).toEqual([{ method: "DELETE", path: "/api/teams/1/tasks/11", body: undefined }]);
     await waitFor(() => expect(screen.queryByRole("listitem", { name: "Build screens" })).not.toBeInTheDocument());
   });
+
+  it("suggests story points from the title and description, and lets the user change them", async () => {
+    const { calls, user } = await openBacklog([
+      { path: "/teams/1/tasks", body: [DESIGN] },
+      { path: "/skills", body: [SQL] },
+      { method: "POST", path: "/teams/1/tasks/estimate", body: { storyPoints: 5, basis: "team" } },
+    ]);
+
+    // The button needs a title first
+    const suggest = await screen.findByRole("button", { name: "Suggest points" });
+    expect(suggest).toBeDisabled();
+    await user.type(screen.getByLabelText("Title"), "Reset password");
+    await user.type(screen.getByLabelText("Description"), "Email a reset link");
+    await user.click(suggest);
+
+    // The suggestion fills in the story points and says where it came from
+    expect(await screen.findByText(/on your team's scale/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Story points")).toHaveValue(5);
+    expect(writes(calls)).toEqual([
+      {
+        method: "POST",
+        path: "/api/teams/1/tasks/estimate",
+        body: { title: "Reset password", description: "Email a reset link" },
+      },
+    ]);
+
+    // Changing the points by hand removes the note
+    await user.clear(screen.getByLabelText("Story points"));
+    await user.type(screen.getByLabelText("Story points"), "3");
+    expect(screen.queryByText(/on your team's scale/)).not.toBeInTheDocument();
+  });
+
+  it("explains when suggestions are not available", async () => {
+    const { user } = await openBacklog([
+      { path: "/teams/1/tasks", body: [] },
+      { path: "/skills", body: [] },
+      {
+        method: "POST",
+        path: "/teams/1/tasks/estimate",
+        status: 503,
+        body: { error: "Story point suggestions are not set up yet: the model has not been trained." },
+      },
+    ]);
+
+    await user.type(await screen.findByLabelText("Title"), "Reset password");
+    await user.click(screen.getByRole("button", { name: "Suggest points" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("not been trained");
+    expect(screen.getByLabelText("Story points")).toHaveValue(null);
+  });
 });

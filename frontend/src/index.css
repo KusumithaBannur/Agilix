@@ -405,3 +405,9 @@ textarea {
 .task-list .muted {
   margin-top: 0.5rem;
 }
+
+.suggest {
+  display: grid;
+  gap: 0.25rem;
+  justify-items: start;
+}

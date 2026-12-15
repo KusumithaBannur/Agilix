@@ -90,3 +90,23 @@ class PlanResponse(CamelModel):
     unplanned: list[UnplannedTask]
     member_load: list[MemberLoad]
     
+
+class EstimateRequest(CamelModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=10_000)
+    # Story points the team has already given its other tasks. The suggestion is scaled
+    # to them, because each team uses points in its own way.
+    team_story_points: list[int] = Field(default=[], max_length=5000)
+
+    @model_validator(mode="after")
+    def points_are_positive(self):
+        if any(p <= 0 for p in self.team_story_points):
+            raise ValueError("teamStoryPoints must all be positive")
+        return self
+
+
+class EstimateResponse(CamelModel):
+    story_points: int
+    # "team": scaled to the team's own estimates; "default": the team has fewer than 3
+    # estimated tasks, so the typical size in the training data was used.
+    basis: Literal["team", "default"]
