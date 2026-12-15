@@ -10,6 +10,7 @@ type Handler = (request: any) => Reply | Promise<Reply>;
  */
 export async function startFakeOptimizer() {
   const requests: any[] = [];
+  const paths: string[] = [];
   let handler: Handler = () => ({ status: 500, body: { detail: "No answer set in this test" } });
 
   const server = createServer(async (req, res) => {
@@ -19,6 +20,7 @@ export async function startFakeOptimizer() {
     }
     const request = JSON.parse(raw);
     requests.push(request);
+    paths.push(req.url ?? "");
 
     const reply = await handler(request);
     res.writeHead(reply.status, { "Content-Type": "application/json" });
@@ -32,11 +34,13 @@ export async function startFakeOptimizer() {
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
+    paths,
     answerWith(next: Handler) {
       handler = next;
     },
     reset() {
       requests.length = 0;
+      paths.length = 0;
       handler = () => ({ status: 500, body: { detail: "No answer set in this test" } });
     },
     close() {

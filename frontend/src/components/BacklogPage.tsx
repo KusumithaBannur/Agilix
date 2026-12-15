@@ -28,6 +28,10 @@ export function BacklogPage({ team }: { team: Team }) {
     tasks.reload();
   }
 
+  function suggest(title: string, description: string | null) {
+    return api.estimateStoryPoints(team.id, { title, description });
+  }
+
   async function deleteTask(task: Task) {
     const sure = window.confirm(
       `Delete "${task.title}"? It is also taken out of sprint plans, and tasks that wait for it stop waiting.`,
@@ -49,7 +53,7 @@ export function BacklogPage({ team }: { team: Team }) {
     <div className="layout">
       <aside className="panel">
         <h2>Add task</h2>
-        <TaskForm skills={skillList} tasks={taskList} onSubmit={addTask} />
+        <TaskForm skills={skillList} tasks={taskList} onSubmit={addTask} onSuggest={suggest} />
       </aside>
 
       <section className="content">
@@ -85,6 +89,7 @@ export function BacklogPage({ team }: { team: Team }) {
                   tasks={taskList}
                   task={task}
                   onSubmit={(input) => saveTask(task, input)}
+                  onSuggest={suggest}
                   onCancel={() => setEditingId(null)}
                 />
               ) : (

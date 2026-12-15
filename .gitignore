@@ -18,7 +18,9 @@ __pycache__/
 # ML models and datasets (too large for Git)
 *.pt
 *.safetensors
+*.joblib
 data/
+artifacts/
 
 # Logs and system files
 *.log

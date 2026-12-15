@@ -3,6 +3,12 @@ import { z } from "zod";
 import { isDatabaseError, ownsSkills, pool, teamExists } from "../db.js";
 import { findPath, type Edge } from "../graph.js";
 import { userIdOf } from "../guards.js";
+import {
+  callEstimator,
+  type EstimateResponse,
+  OptimizerFailedError,
+  OptimizerUnavailableError,
+} from "../optimizer.js";
 import { idSchema, sendValidationError } from "../validation.js";
 
 export const tasksRouter = Router({ mergeParams: true });
@@ -41,6 +47,12 @@ const COLUMNS = {
   storyPoints: "story_points",
   requiredSkillId: "required_skill_id",
 } as const;
+
+// Suggesting story points only needs the text of the task, so it also works before saving.
+const estimateSchema = z.object({
+  title: taskFields.title,
+  description: taskFields.description,
+});
 
 const addDependencySchema = z.object({
   dependsOnTaskId: idSchema,
@@ -106,6 +118,57 @@ function toTask(row: TaskRow) {
 function parseTeamId(req: Request<TeamParams>) {
   return idSchema.safeParse(req.params.teamId);
 }
+
+// Suggests story points from the task's title and description, scaled to the story points
+// this team has already given its tasks. The model runs in the Python optimizer service.
+tasksRouter.post("/estimate", async (req: Request<TeamParams>, res) => {
+  const teamId = parseTeamId(req);
+  if (!teamId.success) {
+    res.status(400).json({ error: "Team id must be a positive whole number" });
+    return;
+  }
+
+  const result = estimateSchema.safeParse(req.body);
+  if (!result.success) {
+    sendValidationError(res, result.error);
+    return;
+  }
+
+  const points = await pool.query<{ story_points: number }>(
+    "SELECT story_points FROM tasks WHERE team_id = $1 AND story_points IS NOT NULL",
+    [teamId.data],
+  );
+
+  let estimate: EstimateResponse;
+  try {
+    estimate = await callEstimator({
+      title: result.data.title,
+      description: result.data.description ?? null,
+      teamStoryPoints: points.rows.map((row) => row.story_points),
+    });
+  } catch (error) {
+    if (error instanceof OptimizerUnavailableError) {
+      console.error(error.message);
+      res.status(503).json({ error: "The optimizer is not reachable. Start it and try again." });
+      return;
+    }
+    if (error instanceof OptimizerFailedError && error.status === 503) {
+      console.error(error.message);
+      res.status(503).json({
+        error: "Story point suggestions are not set up yet: the model has not been trained.",
+      });
+      return;
+    }
+    if (error instanceof OptimizerFailedError) {
+      console.error(error.message);
+      res.status(502).json({ error: "Could not suggest story points" });
+      return;
+    }
+    throw error;
+  }
+
+  res.json(estimate);
+});
 
 tasksRouter.post("/", async (req: Request<TeamParams>, res) => {
   const teamId = parseTeamId(req);

@@ -58,6 +58,13 @@ export type Task = {
 /** What the task form sends, both when adding and when editing. null means "none". */
 export type TaskInput = Omit<Task, "id" | "teamId">;
 
+/** A story point suggestion from the model. "team": scaled to the team's own estimates;
+ * "default": the team has fewer than 3 estimated tasks, so a typical scale was used. */
+export type StoryPointSuggestion = {
+  storyPoints: number;
+  basis: "team" | "default";
+};
+
 export type Sprint = {
     id: number;
     teamId: number;
@@ -217,6 +224,12 @@ export const api = {
 
   deleteTask: (teamId: number, taskId: number) =>
     request<null>(`/teams/${teamId}/tasks/${taskId}`, { method: "DELETE" }),
+
+  estimateStoryPoints: (teamId: number, text: { title: string; description: string | null }) =>
+    request<StoryPointSuggestion>(`/teams/${teamId}/tasks/estimate`, {
+      method: "POST",
+      body: JSON.stringify(text),
+    }),
 
   listSprints: (teamId: number) => request<Sprint[]>(`/teams/${teamId}/sprints`),
 
