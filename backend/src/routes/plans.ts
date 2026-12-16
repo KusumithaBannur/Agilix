@@ -7,6 +7,7 @@ import {
   type OptimizerResponse,
   OptimizerUnavailableError,
 } from "../optimizer.js";
+import { logger } from "../logger.js";
 import { idSchema } from "../validation.js";
 
 export const plansRouter = Router({ mergeParams: true });
@@ -226,12 +227,12 @@ plansRouter.post("/", async (req: Request<PlanParams>, res) => {
     });
   } catch (error) {
     if (error instanceof OptimizerUnavailableError) {
-      console.error(error.message);
+      logger.error("Optimizer problem", { error: error.message });
       res.status(503).json({ error: "The optimizer is not reachable. Start it and try again." });
       return;
     }
     if (error instanceof OptimizerFailedError) {
-      console.error(error.message);
+      logger.error("Optimizer problem", { error: error.message });
       res.status(502).json({ error: "The optimizer could not plan this sprint" });
       return;
     }
@@ -240,7 +241,7 @@ plansRouter.post("/", async (req: Request<PlanParams>, res) => {
 
   const tasksById = new Map(tasks.map((t) => [t.id, t]));
   if (!checkPlan(plan, tasksById, new Set(members.map((m) => m.id)))) {
-    console.error("The optimizer returned tasks or members that were not sent to it");
+    logger.error("The optimizer returned tasks or members that were not sent to it");
     res.status(502).json({ error: "The optimizer could not plan this sprint" });
     return;
   }

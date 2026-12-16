@@ -4,7 +4,7 @@
 
 An AI-assisted sprint planner for agile teams. A team records its members, their skills and weekly hours, and a backlog of tasks with priorities, deadlines and dependencies. Agilix turns that backlog into a sprint plan that respects capacity, skills and dependencies, and suggests story points with a machine learning model.
 
-> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan, backlog and team screens, story point suggestions and automated tests are built. Member leave and a stronger story point model are planned (see [Roadmap](#roadmap)).
+> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan, backlog and team screens, story point suggestions, automated tests, a Docker Compose setup, continuous delivery of Docker images and structured request logging are built. Member leave and a stronger story point model are planned (see [Roadmap](#roadmap)).
 
 ## Features
 
@@ -22,6 +22,9 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 - **Story point suggestions** (scikit-learn): a **Suggest points** button fills in story points from the task's title and description, scaled to the team's own earlier estimates. The model is measured against simple baselines on newer issues it never saw (see [Story point model](#story-point-model)).
 - **Input validation** with clear error messages, parameterised SQL, and transactions so that a request is saved completely or not at all.
 - **Automated tests**: Vitest + Supertest for the backend, Vitest + Testing Library for the frontend, pytest for the optimizer, all running in GitHub Actions on every pull request.
+- **Docker Compose**: one command starts the database, backend, optimizer and frontend (nginx). Every pull request also builds the images, starts them and runs an end-to-end smoke test.
+- **Continuous delivery**: after CI passes on `main`, GitHub Actions publishes the three images to GitHub Container Registry, tagged `latest` and with the commit.
+- **Request logging**: every request gets an id that follows it from nginx through the backend to the optimizer; each service writes one JSON line per request (never bodies, passwords or cookies).
 
 ### Planned
 - **Member leave**, which reduces a member's hours in a sprint.
@@ -41,7 +44,8 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 | Testing (optimizer) | pytest |
 | Frontend | React 19, TypeScript, Vite |
 | Testing (frontend) | Vitest, Testing Library |
-| CI | GitHub Actions |
+| Containers | Docker, Docker Compose, nginx |
+| CI/CD | GitHub Actions, GitHub Container Registry |
 | Planned | Hugging Face (DistilBERT) |
 
 ## Project structure
@@ -49,7 +53,8 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 ```
 .
 ├── .github/
-│   ├── workflows/ci.yml          # CI: type-check and tests on every pull request
+│   ├── workflows/ci.yml          # CI: tests, plus a Docker build and smoke test, on every pull request
+│   ├── workflows/cd.yml          # CD: publishes the Docker images after CI passes on main
 │   └── pull_request_template.md
 ├── backend/
 │   ├── src/
@@ -62,13 +67,18 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │   │   ├── capacity.ts           # Working days and each member's hours in a sprint
 │   │   ├── optimizer.ts          # Calls the optimizer and the story point model, and checks their answers
 │   │   ├── validation.ts         # Shared input validation helpers
+│   │   ├── logger.ts             # Structured JSON logs and request ids
 │   │   └── routes/               # auth, teams, skills, members, tasks, sprints, plans
-│   └── tests/                    # API and unit tests
+│   ├── tests/                    # API and unit tests
+│   └── Dockerfile
 ├── database/
 │   ├── schema.sql                # Tables and constraints (for a new database)
+│   ├── docker-init.sh            # Creates the app's database user in Docker
 │   └── migrations/               # Changes for a database created before them
 ├── frontend/
 │   ├── vite.config.ts            # Dev server (forwards /api to the backend) and test settings
+│   ├── nginx.conf                # In Docker: serves the app and forwards /api to the backend
+│   ├── Dockerfile
 │   └── src/
 │       ├── App.tsx               # Shows the login page or the workspace
 │       ├── api.ts                # Types and every call to the backend
@@ -83,10 +93,38 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
     ├── train_estimator.py        # Downloads the dataset, measures the model, saves it
     ├── data/                     # The downloaded dataset (not committed)
     ├── artifacts/                # The trained model (not committed)
+    ├── request_log.py            # Structured JSON logs and request ids
+    ├── Dockerfile
     └── tests/                    # pytest tests
+├── scripts/smoke-test.sh         # End-to-end check of the running Docker setup
+├── docker-compose.yml            # All four services together
+└── .env.example                  # Settings for Docker Compose (copy to .env)
 ```
 
-## Getting started
+## Run with Docker
+
+The quickest way to try Agilix. Needs only [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine with Compose).
+
+1. Copy `.env.example` to `.env` (in the project root) and give each setting a long random value. The file explains how; `.env` is ignored by Git.
+2. Start everything:
+
+```bash
+docker compose up --build
+```
+
+3. Open `http://localhost:8080` and create an account.
+
+The database is kept in a Docker volume, so your data survives `docker compose down`. To delete it too, use `docker compose down -v`. Only the frontend is reachable from your computer (port 8080); the database, backend and optimizer are only reachable by each other.
+
+Story point suggestions need the trained model in `optimizer/artifacts/` (see step 4 below). The optimizer container reads it from there; without it, everything else works.
+
+To check a running setup end to end (from Git Bash on Windows):
+
+```bash
+bash scripts/smoke-test.sh
+```
+
+## Run without Docker (for development)
 
 ### Prerequisites
 - Node.js 22
@@ -298,7 +336,33 @@ Frontend tests (from the `frontend` folder). They use a fake backend, so nothing
 npm test
 ```
 
-In CI, GitHub Actions runs all three on every pull request: it starts a temporary PostgreSQL for the backend tests, installs Python for the optimizer tests, and also lints and builds the frontend.
+In CI, GitHub Actions runs all three on every pull request: it starts a temporary PostgreSQL for the backend tests, installs Python for the optimizer tests, and also lints and builds the frontend. A fourth job builds the Docker images, starts them with Docker Compose and runs `scripts/smoke-test.sh`.
+
+## Logging
+
+Each service writes one JSON object per line, so logs can be searched by field:
+
+```json
+{"time":"2026-12-15T10:08:56.598Z","level":"info","service":"backend","msg":"request","requestId":"b9ad783b…","method":"POST","path":"/api/teams/3/tasks/estimate","status":200,"durationMs":336.4,"userId":3}
+```
+
+nginx gives every request an id and sends it on in the `X-Request-Id` header; the backend passes it to the optimizer and sends it back to the browser. So one user action can be followed through all three services:
+
+```bash
+docker compose logs | grep b9ad783b
+```
+
+Request bodies, cookies, headers and query strings are never logged, because they can contain passwords and session tokens. Successful health checks are not logged.
+
+## Continuous delivery
+
+After a pull request is merged and CI passes on `main`, `.github/workflows/cd.yml` builds the three images and publishes them to GitHub Container Registry:
+
+- `ghcr.io/kusumithabannur/agilix-backend`
+- `ghcr.io/kusumithabannur/agilix-optimizer`
+- `ghcr.io/kusumithabannur/agilix-frontend`
+
+Each is tagged `latest` and `sha-<commit>`, so any published version can be traced back to its code. With the images published, `docker compose pull` followed by `docker compose up` runs them without building. New packages on GitHub start private; to let anyone pull them, make each one public in its package settings on GitHub.
 
 ## Development workflow
 
@@ -321,5 +385,6 @@ In CI, GitHub Actions runs all three on every pull request: it starts a temporar
 - [x] Team screen (React)
 - [x] Backlog screen (React)
 - [x] Story point suggestions (TF-IDF + ridge regression, measured against baselines)
+- [x] Docker Compose, continuous delivery to GitHub Container Registry, structured request logging
 - [ ] Member leave (reduces capacity)
 - [ ] DistilBERT story point model (compared with the current one on the same test)
