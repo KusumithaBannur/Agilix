@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { pool } from "./db.js";
 import { requireAuth, requireTeamOwner } from "./guards.js";
+import { logger, requestLogger } from "./logger.js";
 import { authRouter } from "./routes/auth.js";
 import { membersRouter } from "./routes/members.js";
 import { plansRouter } from "./routes/plans.js";
@@ -12,6 +13,8 @@ import { teamsRouter } from "./routes/teams.js";
 
 export const app = express();
 
+// First, so every request gets an id and a log line, even one with invalid JSON.
+app.use(requestLogger);
 app.use(express.json());
 app.use(cookieParser()); // fills req.cookies, where the session token is
 
@@ -20,7 +23,7 @@ app.get("/api/health", async (_req, res) => {
     await pool.query("SELECT 1");
     res.json({ status: "ok", database: "ok" });
   } catch (error) {
-    console.error("Database check failed:", error);
+    logger.error("Database check failed", { error });
     res.status(503).json({ status: "error", database: "unreachable" });
   }
 });
@@ -45,6 +48,6 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     res.status(400).json({ error: "Request body is not valid JSON" });
     return;
   }
-  console.error("Unexpected error:", error);
+  logger.error("Unexpected error", { error });
   res.status(500).json({ error: "Something went wrong" });
 });

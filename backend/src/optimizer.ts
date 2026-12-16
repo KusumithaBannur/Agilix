@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { currentRequestId } from "./logger.js";
 
 // What the Python optimizer expects (see optimizer/models.py).
 export type OptimizerRequest = {
@@ -50,11 +51,16 @@ async function postToOptimizer<T>(path: string, body: unknown, schema: z.ZodType
   // Read on every call (not once at start-up), so tests can point it at a fake optimizer.
   const baseUrl = process.env.OPTIMIZER_URL ?? "http://localhost:8000";
 
+  const requestId = currentRequestId();
   let res: globalThis.Response;
   try {
     res = await fetch(`${baseUrl}${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        // The same request id, so the optimizer's log line can be matched with the backend's.
+        ...(requestId && { "X-Request-Id": requestId }),
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

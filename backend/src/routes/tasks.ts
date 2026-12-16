@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isDatabaseError, ownsSkills, pool, teamExists } from "../db.js";
 import { findPath, type Edge } from "../graph.js";
 import { userIdOf } from "../guards.js";
+import { logger } from "../logger.js";
 import {
   callEstimator,
   type EstimateResponse,
@@ -148,19 +149,19 @@ tasksRouter.post("/estimate", async (req: Request<TeamParams>, res) => {
     });
   } catch (error) {
     if (error instanceof OptimizerUnavailableError) {
-      console.error(error.message);
+      logger.error("Story point model problem", { error: error.message });
       res.status(503).json({ error: "The optimizer is not reachable. Start it and try again." });
       return;
     }
     if (error instanceof OptimizerFailedError && error.status === 503) {
-      console.error(error.message);
+      logger.error("Story point model problem", { error: error.message });
       res.status(503).json({
         error: "Story point suggestions are not set up yet: the model has not been trained.",
       });
       return;
     }
     if (error instanceof OptimizerFailedError) {
-      console.error(error.message);
+      logger.error("Story point model problem", { error: error.message });
       res.status(502).json({ error: "Could not suggest story points" });
       return;
     }

@@ -1,0 +1,7 @@
+# Keep secrets, local installs and test files out of the image.
+.env
+.env.*
+node_modules
+dist
+coverage
+tests

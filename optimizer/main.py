@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException
 
 from estimator import load_model, model_path, suggest
 from models import EstimateRequest, EstimateResponse, PlanRequest, PlanResponse
+from request_log import add_request_logging
 from solver import plan_sprint
 
 app = FastAPI(
@@ -14,6 +15,7 @@ app = FastAPI(
     ),
     version="0.1.0",
 )
+add_request_logging(app)
 
 
 @app.get("/health")

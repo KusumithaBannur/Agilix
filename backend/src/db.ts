@@ -1,4 +1,5 @@
 import pg from "pg";
+import { logger } from "./logger.js";
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -17,7 +18,7 @@ export const pool = new pg.Pool({
 });
 
 pool.on("error", (error) => {
-  console.error("Unexpected database error:", error.message);
+  logger.error("Unexpected database error", { error: error.message });
 });
 
 export function isDatabaseError(error: unknown, code: string): error is pg.DatabaseError {

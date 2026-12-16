@@ -1,0 +1,81 @@
+# Runs all of Agilix with one command:  docker compose up --build
+# Then open http://localhost:8080. Settings and passwords come from the .env file next to
+# this one (copy .env.example to .env first).
+name: agilix
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: sprintplanner
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
+      APP_DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env (see .env.example)}
+    volumes:
+      # The data lives in a named volume, so it survives "docker compose down".
+      - db-data:/var/lib/postgresql
+      # Run once, in this order, when the volume is new: the tables, then the app's user.
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/docker-init.sh:/docker-entrypoint-initdb.d/02-app-user.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "sprintplanner"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # No "ports": only the other containers can reach the database.
+
+  optimizer:
+    build: ./optimizer
+    image: ghcr.io/kusumithabannur/agilix-optimizer:latest
+    volumes:
+      # The trained model (optional). Train it with: python train_estimator.py
+      - ./optimizer/artifacts:/app/artifacts
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: ./backend
+    image: ghcr.io/kusumithabannur/agilix-backend:latest
+    environment:
+      PORT: 3000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: sprintplanner
+      DB_USER: sprintplanner
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env (see .env.example)}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (see .env.example)}
+      OPTIMIZER_URL: http://optimizer:8000
+    depends_on:
+      db:
+        condition: service_healthy
+      optimizer:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build: ./frontend
+    image: ghcr.io/kusumithabannur/agilix-frontend:latest
+    ports:
+      # Only reachable from this computer. Logging in needs localhost or HTTPS, because the
+      # session cookie is marked Secure in production.
+      - "127.0.0.1:8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      # 127.0.0.1, not localhost: inside the container localhost can mean IPv6 (::1),
+      # where nginx is not listening.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  db-data:
