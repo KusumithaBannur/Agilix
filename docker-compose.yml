@@ -39,6 +39,8 @@ services:
   backend:
     build: ./backend
     image: ghcr.io/kusumithabannur/agilix-backend:latest
+    # Node does not stop on SIGTERM when it is process 1; a tiny init process passes the signal on.
+    init: true
     environment:
       PORT: 3000
       DB_HOST: db

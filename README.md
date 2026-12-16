@@ -362,7 +362,7 @@ After a pull request is merged and CI passes on `main`, `.github/workflows/cd.ym
 - `ghcr.io/kusumithabannur/agilix-optimizer`
 - `ghcr.io/kusumithabannur/agilix-frontend`
 
-Each is tagged `latest` and `sha-<commit>`, so any published version can be traced back to its code. With the images published, `docker compose pull` followed by `docker compose up` runs them without building. New packages on GitHub start private; to let anyone pull them, make each one public in its package settings on GitHub.
+Each is tagged `latest` and `sha-<commit>`, so any published version can be traced back to its code. With the images published, `docker compose pull` followed by `docker compose up` runs them without building. The packages are public, so anyone can pull them without logging in, for example `docker pull ghcr.io/kusumithabannur/agilix-backend:latest`.
 
 ## Development workflow
 
