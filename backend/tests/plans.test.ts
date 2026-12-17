@@ -112,8 +112,8 @@ describe("POST /api/teams/:teamId/sprints/:sprintId/plan", () => {
         { taskId: login.id, taskTitle: "Login page", memberId: asha.id, memberName: "Asha", hours: 10 },
       ],
       memberLoad: [
-        { memberId: asha.id, memberName: "Asha", plannedHours: 10, availableHours: 80 },
-        { memberId: ben.id, memberName: "Ben", plannedHours: 0, availableHours: 40 },
+        { memberId: asha.id, memberName: "Asha", plannedHours: 10, availableHours: 80, leaveDays: 0 },
+        { memberId: ben.id, memberName: "Ben", plannedHours: 0, availableHours: 40, leaveDays: 0 },
       ],
       unplanned: [{ ...reason, taskTitle: "Logout button" }],
     });
@@ -271,6 +271,56 @@ describe("POST /api/teams/:teamId/sprints/:sprintId/plan", () => {
   });
 });
 
+describe("member leave in sprint planning", () => {
+  async function addLeave(teamId: number, memberId: number, startDate: string, endDate: string) {
+    await api
+      .post(`/api/teams/${teamId}/members/${memberId}/leaves`)
+      .send({ startDate, endDate })
+      .expect(201);
+  }
+
+  it("sends the optimizer fewer hours for a member on leave during the sprint", async () => {
+    // Given Asha (40 h a week) on leave Monday 14 to Wednesday 16 December, and Ben (20 h a
+    // week) on leave only after the sprint
+    const { team, asha, ben, sprint } = await createTeamWithBacklog();
+    await addLeave(team.id, asha.id, "2026-12-14", "2026-12-16");
+    await addLeave(team.id, ben.id, "2026-12-21", "2026-12-24");
+    optimizer.answerWith(() => plan([]));
+
+    // When we plan the sprint
+    const res = await api.post(planUrl(team.id, sprint.id)).expect(200);
+
+    // Then Asha has 7 working days of 8 hours, and Ben keeps all his hours
+    expect(optimizer.requests[0].members).toEqual([
+      expect.objectContaining({ id: asha.id, availableHours: 56 }),
+      expect.objectContaining({ id: ben.id, availableHours: 40 }),
+    ]);
+    expect(res.body.memberLoad).toEqual([
+      { memberId: asha.id, memberName: "Asha", plannedHours: 0, availableHours: 56, leaveDays: 3 },
+      { memberId: ben.id, memberName: "Ben", plannedHours: 0, availableHours: 40, leaveDays: 0 },
+    ]);
+
+    // And the saved plan shows the same
+    const saved = await api.get(planUrl(team.id, sprint.id)).expect(200);
+    expect(saved.body.memberLoad).toEqual(res.body.memberLoad);
+  });
+
+  it("gives 0 hours to a member on leave for the whole sprint", async () => {
+    const { team, asha, sprint } = await createTeamWithBacklog();
+    await addLeave(team.id, asha.id, "2026-12-01", "2026-12-31");
+    optimizer.answerWith(() => plan([]));
+
+    const res = await api.post(planUrl(team.id, sprint.id)).expect(200);
+
+    expect(optimizer.requests[0].members[0]).toEqual(
+      expect.objectContaining({ id: asha.id, availableHours: 0 }),
+    );
+    expect(res.body.memberLoad[0]).toEqual(
+      expect.objectContaining({ availableHours: 0, leaveDays: 10 }),
+    );
+  });
+});
+
 describe("GET /api/teams/:teamId/sprints/:sprintId/plan", () => {
   it("returns an empty plan with everyone's hours for a sprint not planned yet", async () => {
     const { team, asha, ben, sprint } = await createTeamWithBacklog();
@@ -282,8 +332,8 @@ describe("GET /api/teams/:teamId/sprints/:sprintId/plan", () => {
       sprintId: sprint.id,
       assignments: [],
       memberLoad: [
-        { memberId: asha.id, memberName: "Asha", plannedHours: 0, availableHours: 80 },
-        { memberId: ben.id, memberName: "Ben", plannedHours: 0, availableHours: 40 },
+        { memberId: asha.id, memberName: "Asha", plannedHours: 0, availableHours: 80, leaveDays: 0 },
+        { memberId: ben.id, memberName: "Ben", plannedHours: 0, availableHours: 40, leaveDays: 0 },
       ],
     });
   });

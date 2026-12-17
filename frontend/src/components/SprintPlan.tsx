@@ -86,6 +86,11 @@ export function SprintPlan({ team, sprint }: Props) {
                       {load.plannedHours} of {load.availableHours} h ({percent}%)
                     </span>
                   </header>
+                  {load.leaveDays > 0 && (
+                    <p className="muted">
+                      On leave {load.leaveDays} working {load.leaveDays === 1 ? "day" : "days"}
+                    </p>
+                  )}
                   <div className="bar" aria-hidden="true">
                     <div style={{ width: `${Math.min(percent, 100)}%` }} />
                   </div>

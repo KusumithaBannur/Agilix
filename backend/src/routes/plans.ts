@@ -1,5 +1,5 @@
 import { type Request, Router } from "express";
-import { availableHours } from "../capacity.js";
+import { availableHours, type Leave, leaveDays } from "../capacity.js";
 import { isDatabaseError, pool } from "../db.js";
 import {
   callOptimizer,
@@ -29,6 +29,7 @@ type MemberRow = {
   name: string;
   weekly_hours: string;
   skill_ids: number[];
+  leaves: Leave[];
 };
 
 type TaskRow = {
@@ -74,7 +75,8 @@ async function loadSprint(teamId: number, sprintId: number) {
   return rows[0];
 }
 
-async function loadMembers(teamId: number) {
+// Each member with their skills, and their leave that falls at least partly in the sprint.
+async function loadMembers(teamId: number, sprint: SprintRow) {
   const { rows } = await pool.query<MemberRow>(
     `SELECT
        m.id,
@@ -83,15 +85,36 @@ async function loadMembers(teamId: number) {
        COALESCE(
          array_agg(ms.skill_id ORDER BY ms.skill_id) FILTER (WHERE ms.skill_id IS NOT NULL),
          '{}'
-       ) AS skill_ids
+       ) AS skill_ids,
+       COALESCE(
+         (SELECT json_agg(
+                   json_build_object(
+                     'startDate', to_char(l.start_date, 'YYYY-MM-DD'),
+                     'endDate', to_char(l.end_date, 'YYYY-MM-DD')
+                   )
+                 )
+          FROM member_leaves l
+          WHERE l.member_id = m.id AND l.start_date <= $3 AND l.end_date >= $2),
+         '[]'
+       ) AS leaves
      FROM members m
      LEFT JOIN member_skills ms ON ms.member_id = m.id
      WHERE m.team_id = $1
      GROUP BY m.id
      ORDER BY m.id`,
-    [teamId],
+    [teamId, sprint.start_date, sprint.end_date],
   );
   return rows;
+}
+
+// Hours the member can work in this sprint, after taking off their leave.
+function memberHours(member: MemberRow, sprint: SprintRow) {
+  return availableHours(
+    Number(member.weekly_hours),
+    sprint.start_date,
+    sprint.end_date,
+    member.leaves,
+  );
 }
 
 // The backlog for this sprint: every task of the team that is not planned in another sprint.
@@ -163,7 +186,8 @@ function describePlan(sprint: SprintRow, members: MemberRow[], assigned: Assigne
     memberId: m.id,
     memberName: m.name,
     plannedHours: roundHours(plannedHours.get(m.id) ?? 0),
-    availableHours: availableHours(Number(m.weekly_hours), sprint.start_date, sprint.end_date),
+    availableHours: memberHours(m, sprint),
+    leaveDays: leaveDays(sprint.start_date, sprint.end_date, m.leaves),
   }));
 
   return { assignments, memberLoad };
@@ -195,7 +219,7 @@ plansRouter.post("/", async (req: Request<PlanParams>, res) => {
     return;
   }
 
-  const members = await loadMembers(ids.teamId);
+  const members = await loadMembers(ids.teamId, sprint);
   if (members.length === 0) {
     res.status(400).json({ error: "Add members to the team before planning a sprint" });
     return;
@@ -212,7 +236,7 @@ plansRouter.post("/", async (req: Request<PlanParams>, res) => {
       sprint: { startDate: sprint.start_date, endDate: sprint.end_date },
       members: members.map((m) => ({
         id: m.id,
-        availableHours: availableHours(Number(m.weekly_hours), sprint.start_date, sprint.end_date),
+        availableHours: memberHours(m, sprint),
         skillIds: m.skill_ids,
       })),
       tasks: tasks.map((t) => ({
@@ -323,7 +347,7 @@ plansRouter.get("/", async (req: Request<PlanParams>, res) => {
     return;
   }
 
-  const members = await loadMembers(ids.teamId);
+  const members = await loadMembers(ids.teamId, sprint);
   const { rows } = await pool.query<{
     task_id: number;
     title: string;

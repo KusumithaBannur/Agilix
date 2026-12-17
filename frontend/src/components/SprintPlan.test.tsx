@@ -15,8 +15,8 @@ const SAVED_PLAN = {
     { taskId: 5, taskTitle: "Logout button", memberId: 1, memberName: "Asha", hours: 16 },
   ],
   memberLoad: [
-    { memberId: 1, memberName: "Asha", plannedHours: 26, availableHours: 80 },
-    { memberId: 2, memberName: "Ben", plannedHours: 0, availableHours: 40 },
+    { memberId: 1, memberName: "Asha", plannedHours: 26, availableHours: 80, leaveDays: 0 },
+    { memberId: 2, memberName: "Ben", plannedHours: 0, availableHours: 40, leaveDays: 0 },
   ],
 };
 
@@ -27,6 +27,22 @@ const NOT_PLANNED = {
 };
 
 describe("SprintPlan", () => {
+  it("shows how many working days a member is on leave, only for members on leave", async () => {
+    // Given Ben on leave for 3 days of the sprint (his hours already exclude them)
+    const memberLoad = [
+      SAVED_PLAN.memberLoad[0],
+      { memberId: 2, memberName: "Ben", plannedHours: 0, availableHours: 28, leaveDays: 3 },
+    ];
+    mockApi([{ path: PLAN_URL, body: { ...SAVED_PLAN, memberLoad } }]);
+
+    render(<SprintPlan team={TEAM} sprint={SPRINT} />);
+
+    const ben = await screen.findByRole("article", { name: "Ben" });
+    expect(ben).toHaveTextContent("0 of 28 h (0%)");
+    expect(ben).toHaveTextContent("On leave 3 working days");
+    expect(screen.getByRole("article", { name: "Asha" })).not.toHaveTextContent("On leave");
+  });
+
   it("shows each member's tasks and how full they are", async () => {
     mockApi([{ path: PLAN_URL, body: SAVED_PLAN }]);
 
