@@ -8,8 +8,9 @@ const ME = { path: "/auth/me", body: { id: 1, email: "owner@example.com" } };
 const ALPHA = { id: 1, name: "Alpha", hoursPerPoint: 2 };
 const SQL = { id: 5, name: "SQL" };
 const REACT = { id: 6, name: "React" };
-const PRIYA = { id: 7, teamId: 1, name: "Priya", weeklyHours: 40, skills: [SQL] };
-const RAVI = { id: 8, teamId: 1, name: "Ravi", weeklyHours: 20, skills: [] };
+const PRIYA = { id: 7, teamId: 1, name: "Priya", weeklyHours: 40, skills: [SQL], leaves: [] };
+const RAVI = { id: 8, teamId: 1, name: "Ravi", weeklyHours: 20, skills: [], leaves: [] };
+const LEAVE = { id: 30, startDate: "2026-12-09", endDate: "2026-12-11" };
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -173,6 +174,117 @@ describe("Team page", () => {
     expect(writes(calls)).toEqual([{ method: "POST", path: "/api/skills", body: { name: "React" } }]);
     expect(await screen.findByRole("checkbox", { name: "React" })).toBeInTheDocument();
     expect(screen.getByLabelText("New skill")).toHaveValue("");
+  });
+});
+
+describe("Member leave", () => {
+  it("shows each member's leave, or that they have none", async () => {
+    const oneDay = { id: 31, startDate: "2026-12-21", endDate: "2026-12-21" };
+    await openTeamTab([
+      { path: "/teams/1/members", body: [{ ...PRIYA, leaves: [LEAVE, oneDay] }, RAVI] },
+      { path: "/skills", body: [] },
+    ]);
+
+    const priya = await screen.findByRole("region", { name: "Leave of Priya" });
+    expect(priya).toHaveTextContent("2026-12-09 → 2026-12-11");
+    // A one-day leave shows the date once
+    expect(within(priya).getByText("2026-12-21")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Leave of Ravi" })).toHaveTextContent("No leave");
+  });
+
+  it("adds leave for a member and shows it", async () => {
+    let members: unknown[] = [PRIYA];
+    const { calls, user } = await openTeamTab([
+      { path: "/teams/1/members", body: () => members },
+      { path: "/skills", body: [] },
+      {
+        method: "POST",
+        path: "/teams/1/members/7/leaves",
+        status: 201,
+        body: () => {
+          members = [{ ...PRIYA, leaves: [LEAVE] }];
+          return { ...LEAVE, memberId: 7 };
+        },
+      },
+    ]);
+
+    // When the user opens the form and picks the dates
+    await user.click(await screen.findByRole("button", { name: "Add leave for Priya" }));
+    const leave = screen.getByRole("region", { name: "Leave of Priya" });
+    await user.type(within(leave).getByLabelText("From"), "2026-12-09");
+    await user.type(within(leave).getByLabelText("To"), "2026-12-11");
+    await user.click(within(leave).getByRole("button", { name: "Save leave" }));
+
+    // Then exactly these dates are sent, the leave is listed and the form closes
+    expect(writes(calls)).toEqual([
+      {
+        method: "POST",
+        path: "/api/teams/1/members/7/leaves",
+        body: { startDate: "2026-12-09", endDate: "2026-12-11" },
+      },
+    ]);
+    expect(await within(leave).findByText("2026-12-09 → 2026-12-11")).toBeInTheDocument();
+    expect(within(leave).queryByLabelText("From")).not.toBeInTheDocument();
+  });
+
+  it("keeps the form open and shows the error when the leave overlaps", async () => {
+    const { user } = await openTeamTab([
+      { path: "/teams/1/members", body: [{ ...PRIYA, leaves: [LEAVE] }] },
+      { path: "/skills", body: [] },
+      {
+        method: "POST",
+        path: "/teams/1/members/7/leaves",
+        status: 409,
+        body: { error: "Priya is already on leave on some of these days", overlapsWith: LEAVE },
+      },
+    ]);
+
+    await user.click(await screen.findByRole("button", { name: "Add leave for Priya" }));
+    await user.type(screen.getByLabelText("From"), "2026-12-10");
+    await user.type(screen.getByLabelText("To"), "2026-12-15");
+    await user.click(screen.getByRole("button", { name: "Save leave" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Priya is already on leave on some of these days");
+    expect(screen.getByLabelText("From")).toHaveValue("2026-12-10");
+  });
+
+  it("closes the form without sending anything on Cancel", async () => {
+    const { calls, user } = await openTeamTab([
+      { path: "/teams/1/members", body: [PRIYA] },
+      { path: "/skills", body: [] },
+    ]);
+
+    await user.click(await screen.findByRole("button", { name: "Add leave for Priya" }));
+    await user.type(screen.getByLabelText("From"), "2026-12-10");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByLabelText("From")).not.toBeInTheDocument();
+    expect(writes(calls)).toEqual([]);
+  });
+
+  it("removes a leave", async () => {
+    let members = [{ ...PRIYA, leaves: [LEAVE] }];
+    const { calls, user } = await openTeamTab([
+      { path: "/teams/1/members", body: () => members },
+      { path: "/skills", body: [] },
+      {
+        method: "DELETE",
+        path: "/teams/1/members/7/leaves/30",
+        status: 204,
+        body: () => {
+          members = [PRIYA];
+        },
+      },
+    ]);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Remove leave 2026-12-09 → 2026-12-11 of Priya" }),
+    );
+
+    expect(writes(calls)).toEqual([
+      { method: "DELETE", path: "/api/teams/1/members/7/leaves/30", body: undefined },
+    ]);
+    expect(await screen.findByText("No leave")).toBeInTheDocument();
   });
 });
 

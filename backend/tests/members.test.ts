@@ -32,6 +32,7 @@ describe("POST /api/teams/:teamId/members", () => {
       name: "Priya",
       weeklyHours: 40,
       skills: [react, sql],
+      leaves: [],
     });
   });
 
@@ -126,6 +127,7 @@ describe("PATCH /api/teams/:teamId/members/:memberId", () => {
       name: "Priya",
       weeklyHours: 20,
       skills: [sql],
+      leaves: [],
     });
   });
 

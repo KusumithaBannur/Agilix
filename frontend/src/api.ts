@@ -27,12 +27,23 @@ export type Skill = {
   name: string;
 };
 
+/** Days a member is away, from startDate to endDate, both included ("YYYY-MM-DD"). */
+export type Leave = {
+  id: number;
+  startDate: string;
+  endDate: string;
+};
+
+export type LeaveInput = Omit<Leave, "id">;
+
 export type Member = {
   id: number;
   teamId: number;
   name: string;
   weeklyHours: number;
   skills: Skill[];
+  /** Sorted by start date. */
+  leaves: Leave[];
 };
 
 /** What the member form sends, both when adding and when editing a member. */
@@ -91,7 +102,10 @@ export type MemberLoad = {
     memberId: number;
     memberName: string;
     plannedHours: number;
+    /** Hours in the sprint, after the member's leave is taken off. */
     availableHours: number;
+    /** Working days of the sprint the member is on leave. */
+    leaveDays: number;
 };
 
 export type UnplannedTask = {
@@ -213,6 +227,15 @@ export const api = {
 
   deleteMember: (teamId: number, memberId: number) =>
     request<null>(`/teams/${teamId}/members/${memberId}`, { method: "DELETE" }),
+
+  addLeave: (teamId: number, memberId: number, leave: LeaveInput) =>
+    request<Leave>(`/teams/${teamId}/members/${memberId}/leaves`, {
+      method: "POST",
+      body: JSON.stringify(leave),
+    }),
+
+  deleteLeave: (teamId: number, memberId: number, leaveId: number) =>
+    request<null>(`/teams/${teamId}/members/${memberId}/leaves/${leaveId}`, { method: "DELETE" }),
 
   listTasks: (teamId: number) => request<Task[]>(`/teams/${teamId}/tasks`),
 

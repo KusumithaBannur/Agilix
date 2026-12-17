@@ -39,12 +39,19 @@ type Skill = {
   name: string;
 };
 
+type Leave = {
+  id: number;
+  startDate: string;
+  endDate: string;
+};
+
 type MemberRow = {
   id: number;
   team_id: number;
   name: string;
   weekly_hours: string;
   skills: Skill[];
+  leaves: Leave[];
 };
 
 const MEMBER_QUERY = `
@@ -57,7 +64,22 @@ const MEMBER_QUERY = `
       json_agg(json_build_object('id', s.id, 'name', s.name) ORDER BY s.name)
         FILTER (WHERE s.id IS NOT NULL),
       '[]'
-    ) AS skills
+    ) AS skills,
+    -- A subquery, not another JOIN: joining both skills and leaves would repeat every
+    -- skill once per leave.
+    COALESCE(
+      (SELECT json_agg(
+                json_build_object(
+                  'id', l.id,
+                  'startDate', to_char(l.start_date, 'YYYY-MM-DD'),
+                  'endDate', to_char(l.end_date, 'YYYY-MM-DD')
+                )
+                ORDER BY l.start_date, l.id
+              )
+       FROM member_leaves l
+       WHERE l.member_id = m.id),
+      '[]'
+    ) AS leaves
   FROM members m
   LEFT JOIN member_skills ms ON ms.member_id = m.id
   LEFT JOIN skills s ON s.id = ms.skill_id
@@ -70,6 +92,7 @@ function toMember(row: MemberRow) {
     name: row.name,
     weeklyHours: Number(row.weekly_hours),
     skills: row.skills,
+    leaves: row.leaves,
   };
 }
 
@@ -248,6 +271,125 @@ membersRouter.delete("/:memberId", async (req: Request<MemberParams>, res) => {
   ]);
   if (rowCount === 0) {
     res.status(404).json({ error: "Member not found" });
+    return;
+  }
+  res.status(204).end();
+});
+
+// Leave can be up to a year long: longer is almost certainly a typing mistake in the year.
+const MAX_LEAVE_DAYS = 366;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const leaveSchema = z
+  .object({
+    startDate: z.iso.date("Use the format YYYY-MM-DD"),
+    endDate: z.iso.date("Use the format YYYY-MM-DD"),
+  })
+  // Dates in YYYY-MM-DD form sort correctly as text, so a string comparison is enough.
+  .refine((leave) => leave.endDate >= leave.startDate, {
+    message: "End date cannot be before the start date",
+    path: ["endDate"],
+  })
+  .refine(
+    (leave) =>
+      (Date.parse(leave.endDate) - Date.parse(leave.startDate)) / DAY_MS + 1 <= MAX_LEAVE_DAYS,
+    { message: `Leave can be at most ${MAX_LEAVE_DAYS} days`, path: ["endDate"] },
+  );
+
+type LeaveParams = MemberParams & {
+  leaveId: string;
+};
+
+membersRouter.post("/:memberId/leaves", async (req: Request<MemberParams>, res) => {
+  const ids = parseIds(req, res);
+  if (!ids) {
+    return;
+  }
+
+  const result = leaveSchema.safeParse(req.body);
+  if (!result.success) {
+    sendValidationError(res, result.error);
+    return;
+  }
+  const { startDate, endDate } = result.data;
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    // Lock the member, so two requests adding leave for them run one after the other and
+    // the overlap check below cannot miss a leave that is being added at the same time.
+    const member = await client.query<{ name: string }>(
+      "SELECT name FROM members WHERE id = $1 AND team_id = $2 FOR UPDATE",
+      [ids.memberId, ids.teamId],
+    );
+    if (member.rowCount === 0) {
+      await client.query("ROLLBACK");
+      res.status(404).json({ error: "Member not found" });
+      return;
+    }
+
+    // Two date ranges overlap when each one starts before the other one ends.
+    const overlapping = await client.query<Leave>(
+      `SELECT
+         id,
+         to_char(start_date, 'YYYY-MM-DD') AS "startDate",
+         to_char(end_date, 'YYYY-MM-DD') AS "endDate"
+       FROM member_leaves
+       WHERE member_id = $1 AND start_date <= $3 AND end_date >= $2
+       ORDER BY start_date
+       LIMIT 1`,
+      [ids.memberId, startDate, endDate],
+    );
+    if (overlapping.rows.length > 0) {
+      await client.query("ROLLBACK");
+      res.status(409).json({
+        error: `${member.rows[0].name} is already on leave on some of these days`,
+        overlapsWith: overlapping.rows[0],
+      });
+      return;
+    }
+
+    const { rows } = await client.query<Leave>(
+      `INSERT INTO member_leaves (member_id, start_date, end_date)
+       VALUES ($1, $2, $3)
+       RETURNING
+         id,
+         to_char(start_date, 'YYYY-MM-DD') AS "startDate",
+         to_char(end_date, 'YYYY-MM-DD') AS "endDate"`,
+      [ids.memberId, startDate, endDate],
+    );
+
+    await client.query("COMMIT");
+    res.status(201).json({ ...rows[0], memberId: ids.memberId });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+});
+
+membersRouter.delete("/:memberId/leaves/:leaveId", async (req: Request<LeaveParams>, res) => {
+  const ids = parseIds(req, res);
+  if (!ids) {
+    return;
+  }
+  const leaveId = idSchema.safeParse(req.params.leaveId);
+  if (!leaveId.success) {
+    res.status(400).json({ error: "Leave id must be a positive whole number" });
+    return;
+  }
+
+  // The join makes sure the leave belongs to this member, and the member to this team.
+  const { rowCount } = await pool.query(
+    `DELETE FROM member_leaves l
+     USING members m
+     WHERE l.id = $1 AND l.member_id = $2 AND m.id = l.member_id AND m.team_id = $3`,
+    [leaveId.data, ids.memberId, ids.teamId],
+  );
+  if (rowCount === 0) {
+    res.status(404).json({ error: "Leave not found" });
     return;
   }
   res.status(204).end();

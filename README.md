@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/KusumithaBannur/Agilix/actions/workflows/ci.yml/badge.svg)](https://github.com/KusumithaBannur/Agilix/actions/workflows/ci.yml)
 
-An AI-assisted sprint planner for agile teams. A team records its members, their skills and weekly hours, and a backlog of tasks with priorities, deadlines and dependencies. Agilix turns that backlog into a sprint plan that respects capacity, skills and dependencies, and suggests story points with a machine learning model.
+An AI-assisted sprint planner for agile teams. A team records its members, their skills, weekly hours and leave, and a backlog of tasks with priorities, deadlines and dependencies. Agilix turns that backlog into a sprint plan that respects capacity, skills and dependencies, and suggests story points with a machine learning model.
 
-> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan, backlog and team screens, story point suggestions, automated tests, a Docker Compose setup, continuous delivery of Docker images and structured request logging are built. Member leave and a stronger story point model are planned (see [Roadmap](#roadmap)).
+> **Status: work in progress.** The backend API, database, sprint optimizer, saved sprint plans, accounts and login, the sprint plan, backlog and team screens, story point suggestions, automated tests, a Docker Compose setup, continuous delivery of Docker images, structured request logging and member leave are built. A stronger story point model is planned (see [Roadmap](#roadmap)).
 
 ## Features
 
@@ -18,6 +18,7 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 - **Sprint plans**: the backend works out each member's hours for the sprint (weekly hours spread over Monday to Friday), sends the backlog to the optimizer, and saves the plan in one transaction. Tasks planned in an earlier sprint count as done, and tasks planned in another sprint are left alone. If the optimizer is down, the earlier plan is kept and the API answers `503`.
 - **Sprint plan screen** (React, TypeScript): log in or create an account, choose a team, create a sprint, plan it with one click, and see each member's tasks and load, and why each remaining task was left out.
 - **Team screen** (React): create a team, add skills, and add, edit and remove members with their weekly hours and skills. Removing a member asks first; their planned tasks go back to the backlog.
+- **Member leave**: record the days a member is away. The sprint plan takes each working day of leave off their hours (weekends are not counted, and overlapping leave of the same member is refused), and shows how many days they are away.
 - **Backlog screen** (React): add, edit and delete tasks: title, description, priority, story points, deadline, required skill and the tasks each one must wait for. Tasks without story points are flagged, because the planner leaves them out. A change that would create a dependency loop is refused with a clear message.
 - **Story point suggestions** (scikit-learn): a **Suggest points** button fills in story points from the task's title and description, scaled to the team's own earlier estimates. The model is measured against simple baselines on newer issues it never saw (see [Story point model](#story-point-model)).
 - **Input validation** with clear error messages, parameterised SQL, and transactions so that a request is saved completely or not at all.
@@ -27,7 +28,6 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 - **Request logging**: every request gets an id that follows it from nginx through the backend to the optimizer; each service writes one JSON line per request (never bodies, passwords or cookies).
 
 ### Planned
-- **Member leave**, which reduces a member's hours in a sprint.
 - **A stronger story point model** (DistilBERT), kept only if it beats the current one on the same test.
 
 ## Tech stack
@@ -64,7 +64,7 @@ An AI-assisted sprint planner for agile teams. A team records its members, their
 │   │   ├── guards.ts             # Middleware: must be logged in, must own the team
 │   │   ├── db.ts                 # PostgreSQL connection pool
 │   │   ├── graph.ts              # Dependency loop detection (depth-first search)
-│   │   ├── capacity.ts           # Working days and each member's hours in a sprint
+│   │   ├── capacity.ts           # Working days, leave days and each member's hours in a sprint
 │   │   ├── optimizer.ts          # Calls the optimizer and the story point model, and checks their answers
 │   │   ├── validation.ts         # Shared input validation helpers
 │   │   ├── logger.ts             # Structured JSON logs and request ids
@@ -226,9 +226,11 @@ Everything except `/api/health` and `/api/auth/*` needs a logged-in user (the `s
 | POST | `/api/skills` | Create a skill (`name`) |
 | GET | `/api/skills` | List skills |
 | POST | `/api/teams/:teamId/members` | Add a member (`name`, `weeklyHours`, `skillIds`) |
-| GET | `/api/teams/:teamId/members` | List a team's members with their skills |
+| GET | `/api/teams/:teamId/members` | List a team's members with their skills and leave |
 | PATCH | `/api/teams/:teamId/members/:memberId` | Change a member: any of `name`, `weeklyHours`, `skillIds` (replaces their skills) |
 | DELETE | `/api/teams/:teamId/members/:memberId` | Remove a member (their planned tasks go back to the backlog) |
+| POST | `/api/teams/:teamId/members/:memberId/leaves` | Add leave (`startDate`, `endDate`, at most 366 days); refused with 409 if it overlaps the member's other leave |
+| DELETE | `/api/teams/:teamId/members/:memberId/leaves/:leaveId` | Remove leave |
 | POST | `/api/teams/:teamId/tasks` | Create a task (`title`, `priority`, optional `description`, `deadline`, `storyPoints`, `requiredSkillId`, `dependsOn`) |
 | GET | `/api/teams/:teamId/tasks` | List tasks by priority |
 | POST | `/api/teams/:teamId/tasks/:taskId/dependencies` | Add a dependency (`dependsOnTaskId`); refused with 409 if it would create a loop |
@@ -238,7 +240,7 @@ Everything except `/api/health` and `/api/auth/*` needs a logged-in user (the `s
 | POST | `/api/teams/:teamId/tasks/estimate` | Suggest story points (`title`, optional `description`), scaled to the team's estimated tasks; `503` if the model is not trained |
 | POST | `/api/teams/:teamId/sprints` | Create a sprint (`name`, `startDate`, `endDate`); refused with 409 if it overlaps another sprint of the team |
 | GET | `/api/teams/:teamId/sprints` | List a team's sprints by start date |
-| POST | `/api/teams/:teamId/sprints/:sprintId/plan` | Plan the sprint with the optimizer and save it (replaces an earlier plan of this sprint); returns the assignments, each member's load and the reason for every task left out |
+| POST | `/api/teams/:teamId/sprints/:sprintId/plan` | Plan the sprint with the optimizer and save it (replaces an earlier plan of this sprint); returns the assignments, each member's load (hours after leave, and days on leave) and the reason for every task left out |
 | GET | `/api/teams/:teamId/sprints/:sprintId/plan` | The saved plan of a sprint and each member's load |
 
 Example:
@@ -255,7 +257,7 @@ curl -b cookies.txt -X POST http://localhost:3000/api/teams \
   -d '{"name": "Alpha", "hoursPerPoint": 2}'
 ```
 
-Errors use these status codes: `400` invalid input, `401` not logged in (or wrong email or password), `404` not found (including another user's team), `409` conflict (duplicate name, dependency loop, overlapping sprint, or a backlog that changed while planning), `500` unexpected error, `502` the optimizer failed, `503` the optimizer is not reachable.
+Errors use these status codes: `400` invalid input, `401` not logged in (or wrong email or password), `404` not found (including another user's team), `409` conflict (duplicate name, dependency loop, overlapping sprint or leave, or a backlog that changed while planning), `500` unexpected error, `502` the optimizer failed, `503` the optimizer is not reachable.
 
 ### Optimizer API
 
@@ -386,5 +388,5 @@ Each is tagged `latest` and `sha-<commit>`, so any published version can be trac
 - [x] Backlog screen (React)
 - [x] Story point suggestions (TF-IDF + ridge regression, measured against baselines)
 - [x] Docker Compose, continuous delivery to GitHub Container Registry, structured request logging
-- [ ] Member leave (reduces capacity)
+- [x] Member leave (reduces capacity)
 - [ ] DistilBERT story point model (compared with the current one on the same test)

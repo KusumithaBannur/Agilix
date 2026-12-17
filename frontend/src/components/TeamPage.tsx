@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, errorMessage, type Member, type MemberInput, type Team } from "../api";
 import { useLoad } from "../useLoad";
 import { MemberForm } from "./MemberForm";
+import { MemberLeave } from "./MemberLeave";
 import { NewSkillForm } from "./NewSkillForm";
 
 /** The people in a team: add, edit and remove them, and add skills. */
@@ -105,6 +106,7 @@ export function TeamPage({ team }: { team: Team }) {
                       </span>
                     ))}
                   </p>
+                  <MemberLeave teamId={team.id} member={member} onChanged={() => members.reload()} />
                   <div className="actions">
                     <button
                       type="button"
